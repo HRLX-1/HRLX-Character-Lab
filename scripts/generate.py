@@ -203,6 +203,8 @@ def generate(label, gender, muscle, weight, height_param):
     high_triangles = len(master.data.loop_triangles)
     assert high_triangles > len(body.data.polygons)*4
     bpy.ops.wm.save_as_mainfile(filepath=out+"/sculpt-master.blend")
+    bpy.ops.export_scene.gltf(filepath=out+"/high-detail.glb", export_format="GLB", use_selection=True)
+    assert os.path.getsize(out+"/high-detail.glb") > 10000
     # Bake tangent-space normals from the high-resolution source onto the base.
     bpy.context.view_layer.objects.active = body
     assert body.data.uv_layers.active is not None, "Base mesh requires UVs"
@@ -241,7 +243,7 @@ def generate(label, gender, muscle, weight, height_param):
     body.data.calc_loop_triangles()
     assert all(math.isfinite(c) for v in body.data.vertices for c in v.co), "Non-finite vertex"
     assert all(p.area > 1e-12 for p in body.data.polygons), "Degenerate face"
-    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), high_detail_triangles=high_triangles, morphs=morphs, sculpt_metrics=sculpt_metrics, glb_bytes=os.path.getsize(out+"/base.glb"))
+    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), high_detail_triangles=high_triangles, high_detail_bytes=os.path.getsize(out+"/high-detail.glb"), morphs=morphs, sculpt_metrics=sculpt_metrics, glb_bytes=os.path.getsize(out+"/base.glb"))
     with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
     print("HUMAN_GENERATED", label, report)
     # Render three orthographic views of the actual mesh.
