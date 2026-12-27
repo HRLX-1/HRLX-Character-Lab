@@ -46,15 +46,15 @@ def generate(label, gender, muscle, weight, height_param):
                     "buttocks/buttocks-volume-incr": 0.48,
                     "hip/hip-scale-depth-incr": 0.30})
     else:
-        fit.update({"torso/torso-muscle-pectoral-incr": 0.14,
-                    "torso/measure-shoulder-dist-incr": 0.24})
+        fit.update({"torso/torso-muscle-pectoral-incr": 0.32,
+                    "torso/measure-shoulder-dist-incr": 0.38})
     for side in ("l", "r"):
         for region, limb in (("arms","upperarm"),("arms","lowerarm"),("legs","upperleg"),("legs","lowerleg")):
             kind = "fat" if label == "female" else "muscle"
-            fit[f"{region}/{side}-{limb}-{kind}-incr"] = 0.12 if label == "female" else 0.10
+            fit[f"{region}/{side}-{limb}-{kind}-incr"] = 0.12 if label == "female" else 0.28
     morphs = {**common, **specific, **face, **fit}
     # Neutral base, not a fitness preset. Preserve editable topology.
-    morphs["torso/torso-muscle-dorsi-incr"] = 0.18
+    morphs["torso/torso-muscle-dorsi-incr"] = 0.18 if label == "female" else 0.38
     morphs["torso/torso-scale-depth-incr"] = 0.16
     for target, weight_value in morphs.items():
         path = os.path.join(dest, "data", "targets", target + ".target.gz")
@@ -154,7 +154,12 @@ def generate(label, gender, muscle, weight, height_param):
         # side and three-quarter views, including future clothing fitting.
         thorax = 0.010 if label == "female" else 0.009
         rear_pelvis = 0.009 if label == "female" else 0.006
-        delta = forward*(thorax*upper_torso+0.004*ribs)
+        if label == "male":
+            pec = bell(z,0.765,0.038)*bell(x,0.065,0.046)
+            lower_chest = bell(z,0.710,0.030)*bell(x,0.055,0.048)
+            delta = forward*(0.013*pec-0.006*lower_chest+0.003*ribs)
+        else:
+            delta = forward*(thorax*upper_torso+0.004*ribs)
         delta -= back*(0.012*shoulder+0.005*ribs+rear_pelvis*pelvis-0.002*spine)
         coords[i].y += front*h*delta*lateral
     # Quantify the actual silhouette change, not just the morph values.
@@ -363,4 +368,4 @@ def generate(label, gender, muscle, weight, height_param):
 
 # MPFB macro endpoints: 0 and 1. Both exported independently.
 generate('female', 0.0, 0.50, 0.56, 0.52)
-generate('male', 1.0, 0.60, 0.56, 0.65)
+generate('male', 1.0, 0.82, 0.50, 0.65)
