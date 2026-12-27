@@ -1,4 +1,4 @@
-import bpy, os, sys, json, struct
+import bpy, os, sys, json, struct, math
 from mathutils import Vector
 src=sys.argv[sys.argv.index("--")+1]
 bpy.ops.wm.open_mainfile(filepath=src)
@@ -51,13 +51,31 @@ for sex in ("male","female"):
             report[os.path.basename(path)]["images"]=len(doc.get("images",[]))
             if level==2:
                 mat=bpy.data.materials.new("HRLX Neutral Clay")
-                mat.diffuse_color=(0.52,0.39,0.30,1)
+                mat.diffuse_color=(0.48,0.285,0.205,1)
                 mat.use_nodes=True
                 shader=mat.node_tree.nodes.get("Principled BSDF")
                 shader.inputs["Base Color"].default_value=mat.diffuse_color
-                shader.inputs["Roughness"].default_value=0.72
+                shader.inputs["Roughness"].default_value=0.55
+                shader.inputs["Subsurface Weight"].default_value=0.07
+                shader.inputs["Specular IOR Level"].default_value=0.32
                 shader.inputs["Metallic"].default_value=0.0
+                # Portable vertex colors: subtle anatomical color variation,
+                # no procedural shader dependency in the GLB viewer.
+                color_node=mat.node_tree.nodes.new("ShaderNodeVertexColor")
+                color_node.layer_name="HRLX_SkinTone"
+                mat.node_tree.links.new(color_node.outputs["Color"],shader.inputs["Base Color"])
                 for b in baked:
+                    mesh=b.data
+                    attr=mesh.color_attributes.new(name="HRLX_SkinTone",type="FLOAT_COLOR",domain="POINT")
+                    mesh.color_attributes.active_color=attr
+                    pts=[b.matrix_world@v.co for v in mesh.vertices]
+                    low=min(p.z for p in pts)
+                    height=max(p.z for p in pts)-low
+                    for v,p in zip(mesh.vertices,pts):
+                        z=(p.z-low)/max(height,1e-6)
+                        warmth=0.025*math.exp(-((z-0.91)/0.09)**2)+0.012*math.exp(-((z-0.50)/0.14)**2)
+                        variation=0.008*math.sin(p.x*31)*math.sin(p.z*29)
+                        attr.data[v.index].color=(0.48+warmth+variation,0.285+variation*0.6,0.205+variation*0.4,1)
                     b.data.materials.clear()
                     b.data.materials.append(mat)
                     for poly in b.data.polygons:
@@ -67,7 +85,7 @@ for sex in ("male","female"):
                 with open(claypath,"rb") as stream:
                     magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
                     clay=json.loads(stream.read(length))
-                assert any(m.get("pbrMetallicRoughness",{}).get("baseColorFactor") for m in clay.get("materials",[]))
+                assert any("COLOR_0" in p["attributes"] for m in clay["meshes"] for p in m["primitives"]), "Missing portable skin colors"
                 report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
             for b in baked+copies:
                 bpy.data.objects.remove(b,do_unlink=True)
