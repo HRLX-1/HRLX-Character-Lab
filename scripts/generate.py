@@ -97,11 +97,31 @@ def generate(label, gender, muscle, weight, height_param):
             avg = sum((coords[j] for j in adj), Vector()) / len(adj)
             nxt[i] += (avg-coords[i])*0.28*masks[i]
         coords = nxt
+    # Add broad anatomical surface contours, independent of the smoothing pass.
+    # Infer front direction from the nose region rather than assuming mesh orientation.
+    head = [v for v in original if 0.89 < (v.z-lo)/h < 0.96 and abs(v.x)/h < 0.035]
+    mid_y = sum(v.y for v in original)/len(original)
+    front = -1.0 if head and sum(v.y-mid_y for v in head)<0 else 1.0
+    for i,v in enumerate(original):
+        z = (v.z-lo)/h
+        x = abs(v.x)/h
+        depth = (v.y-mid_y)*front/h
+        back = max(0.0,min(1.0,-depth/0.045))
+        forward = max(0.0,min(1.0,depth/0.045))
+        # Broad scapular and ribcage contours for a neutral adult garment base.
+        shoulder = bell(z,0.77,0.065)*bell(x,0.075,0.045)
+        ribs = bell(z,0.67,0.09)*bell(x,0.075,0.06)
+        spine = bell(z,0.71,0.11)*bell(x,0.0,0.018)
+        coords[i].y += front*h*(0.004*forward*ribs - back*(0.009*shoulder+0.004*ribs-0.003*spine))
     sculpt = body.shape_key_add(name="HRLX_LocalSurfaceRefinement", from_mix=False)
     for i, v in enumerate(sculpt.data):
         v.co = basis.data[i].co + coords[i]-original[i]
     sculpt.value = 1.0
-    print("LOCAL_SCULPT", label, "max_displacement", max((a-b).length for a,b in zip(coords,original)))
+    distances = [(a-b).length/h for a,b in zip(coords,original)]
+    sculpt_metrics = {"max_relative_displacement":max(distances), "mean_relative_displacement":sum(distances)/len(distances), "vertices_over_0_1_percent_height":sum(d>0.001 for d in distances)}
+    assert all(math.isfinite(d) for d in distances)
+    assert max(distances)<0.04, "Unexpected surface displacement"
+    print("LOCAL_SCULPT", label, sculpt_metrics)
     body.name = "HRLX_BaseHuman"
     bpy.context.view_layer.objects.active = body
     body.select_set(True)
@@ -168,7 +188,7 @@ def generate(label, gender, muscle, weight, height_param):
     body.data.calc_loop_triangles()
     assert all(math.isfinite(c) for v in body.data.vertices for c in v.co), "Non-finite vertex"
     assert all(p.area > 1e-12 for p in body.data.polygons), "Degenerate face"
-    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), morphs=morphs, glb_bytes=os.path.getsize(out+"/base.glb"))
+    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), morphs=morphs, sculpt_metrics=sculpt_metrics, glb_bytes=os.path.getsize(out+"/base.glb"))
     with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
     print("HUMAN_GENERATED", label, report)
     # Render three orthographic views of the actual mesh.
