@@ -63,8 +63,16 @@ jobs:
           unzip -t "$runtime"
           (cd "$RUNNER_TEMP" && sha256sum "$tag.zip" "$tag-runtime-candidate.zip" > "$tag.zip.sha256")
           du -h "$bundle" "$runtime"
+          mkdir -p "$RUNNER_TEMP/previews"
+          for gender in male female; do
+            for view in front side back face front_threequarter rear_threequarter; do
+              test -s "output/$gender/$view.png"
+              cp "output/$gender/$view.png" "$RUNNER_TEMP/previews/$gender-$view.png"
+            done
+            cp "output/$gender/report.json" "$RUNNER_TEMP/previews/$gender-report.json"
+          done
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Archive already exists; preserving original."
           else
-            gh release create "$tag" "$bundle" "$runtime" "$bundle.sha256" --target "$GITHUB_SHA" --title "Character Lab run $GITHUB_RUN_NUMBER" --notes "Automated technical validation passed. Visual approval and game readiness are not implied. Source: $GITHUB_SHA" --prerelease --latest=false
+            gh release create "$tag" "$bundle" "$runtime" "$bundle.sha256" "$RUNNER_TEMP"/previews/* --target "$GITHUB_SHA" --title "Character Lab run $GITHUB_RUN_NUMBER" --notes "Automated technical validation passed. Visual approval and game readiness are not implied. Source: $GITHUB_SHA" --prerelease --latest=false
           fi
