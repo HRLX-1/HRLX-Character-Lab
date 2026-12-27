@@ -10,67 +10,86 @@ addon_utils.modules_refresh()
 assert addon_utils.enable(module, default_set=True) is not None, "MPFB enable failed"
 HumanService = importlib.import_module(module+".services.humanservice").HumanService
 TargetService = importlib.import_module(module+".services.targetservice").TargetService
-bpy.ops.object.select_all(action='SELECT')
-bpy.ops.object.delete(use_global=False)
-params = TargetService.get_default_macro_info_dict()
-params.update(gender=0.0, age=0.5, muscle=0.65, weight=0.45)
-body = HumanService.create_human(macro_detail_dict=params)
-body.name = "HRLX_BaseHuman"
-bpy.context.view_layer.objects.active = body
-body.select_set(True)
-# Preserve the editable MPFB source, then bake evaluated geometry for export.
-os.makedirs("output", exist_ok=True)
-bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath("output/editable.blend"))
-bpy.context.view_layer.update()
-evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
-mesh = bpy.data.meshes.new_from_object(evaluated)
-baked = bpy.data.objects.new("HRLX_BakedHuman", mesh)
-bpy.context.collection.objects.link(baked)
-baked.matrix_world = body.matrix_world.copy()
-bpy.data.objects.remove(body, do_unlink=True)
-body = baked
-bpy.context.view_layer.objects.active = body
-body.select_set(True)
-assert len(body.data.vertices) > 3000
-mat = bpy.data.materials.new("Neutral clay")
-mat.diffuse_color = (0.45, 0.34, 0.27, 1)
-body.data.materials.clear()
-body.data.materials.append(mat)
-for p in body.data.polygons:
-    p.use_smooth = True
-out = os.path.abspath("output")
-os.makedirs(out, exist_ok=True)
-bpy.ops.wm.save_as_mainfile(filepath=out+"/base.blend")
-bpy.ops.export_scene.gltf(filepath=out+"/base.glb", export_format='GLB', use_selection=True)
-assert os.path.getsize(out+"/base.glb") > 10000
-body.data.calc_loop_triangles()
-report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), glb_bytes=os.path.getsize(out+"/base.glb"))
-with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
-print("HUMAN_GENERATED", report)
-# Render three orthographic views of the actual mesh.
-scene=bpy.context.scene
-scene.render.engine='CYCLES'
-scene.cycles.samples=16
-scene.render.resolution_x=640
-scene.render.resolution_y=900
-scene.render.resolution_percentage=100
-scene.world.color=(0.3,0.3,0.3)
-center=sum((body.matrix_world @ Vector(v) for v in body.bound_box),Vector())/8
-height=body.dimensions.z
-for pos, power in [((3,-4,5),500),((-3,2,4),350)]:
-    bpy.ops.object.light_add(type='AREA',location=pos)
-    light=bpy.context.object
-    light.data.energy=power
-    light.data.shape='DISK'
-    light.data.size=4
-    light.rotation_euler=(center-light.location).to_track_quat('-Z','Y').to_euler()
-bpy.ops.object.camera_add()
-cam=bpy.context.object
-scene.camera=cam
-cam.data.type='ORTHO'
-cam.data.ortho_scale=height*1.15
-for name, direction in [('front',(0,-1,0)),('side',(1,0,0)),('back',(0,1,0))]:
-    cam.location=center+Vector(direction)*height*3
-    cam.rotation_euler=(center-cam.location).to_track_quat('-Z','Y').to_euler()
-    scene.render.filepath=out+'/'+name+'.png'
+def generate(label, gender, muscle, weight, height_param):
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete(use_global=False)
+    params = TargetService.get_default_macro_info_dict()
+    params.update(gender=gender, age=0.5, muscle=muscle, weight=weight, height=height_param)
+    body = HumanService.create_human(macro_detail_dict=params)
+    body.name = "HRLX_BaseHuman"
+    bpy.context.view_layer.objects.active = body
+    body.select_set(True)
+    # Preserve the editable MPFB source, then bake evaluated geometry for export.
+    os.makedirs(os.path.join("output", label), exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join("output", label, "editable.blend")))
+    bpy.context.view_layer.update()
+    evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = bpy.data.meshes.new_from_object(evaluated)
+    baked = bpy.data.objects.new("HRLX_BakedHuman", mesh)
+    bpy.context.collection.objects.link(baked)
+    baked.matrix_world = body.matrix_world.copy()
+    bpy.data.objects.remove(body, do_unlink=True)
+    body = baked
+    bpy.context.view_layer.objects.active = body
+    body.select_set(True)
+    assert len(body.data.vertices) > 3000
+    mat = bpy.data.materials.new("Neutral clay")
+    mat.diffuse_color = (0.52, 0.39, 0.30, 1)
+    mat.use_nodes = True
+    shader = mat.node_tree.nodes.get("Principled BSDF")
+    shader.inputs["Base Color"].default_value = mat.diffuse_color
+    shader.inputs["Roughness"].default_value = 0.52
+    shader.inputs["Subsurface Weight"].default_value = 0.06
+    body.data.materials.clear()
+    body.data.materials.append(mat)
+    for p in body.data.polygons:
+        p.use_smooth = True
+    out = os.path.abspath(os.path.join("output", label))
+    os.makedirs(out, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=out+"/base.blend")
+    bpy.ops.export_scene.gltf(filepath=out+"/base.glb", export_format='GLB', use_selection=True)
+    assert os.path.getsize(out+"/base.glb") > 10000
+    body.data.calc_loop_triangles()
+    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), glb_bytes=os.path.getsize(out+"/base.glb"))
+    with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
+    print("HUMAN_GENERATED", label, report)
+    # Render three orthographic views of the actual mesh.
+    scene=bpy.context.scene
+    scene.render.engine='CYCLES'
+    scene.cycles.samples=32
+    scene.render.resolution_x=800
+    scene.render.resolution_y=1100
+    scene.render.resolution_percentage=100
+    scene.world.use_nodes=True
+    scene.world.node_tree.nodes.get("Background").inputs["Color"].default_value=(0.55,0.55,0.55,1)
+    scene.world.node_tree.nodes.get("Background").inputs["Strength"].default_value=0.65
+    center=sum((body.matrix_world @ Vector(v) for v in body.bound_box),Vector())/8
+    height=body.dimensions.z
+    for pos, power in [((3,-4,5),500),((-3,2,4),350)]:
+        bpy.ops.object.light_add(type='AREA',location=pos)
+        light=bpy.context.object
+        light.data.energy=power
+        light.data.shape='DISK'
+        light.data.size=4
+        light.rotation_euler=(center-light.location).to_track_quat('-Z','Y').to_euler()
+    bpy.ops.object.camera_add()
+    cam=bpy.context.object
+    scene.camera=cam
+    cam.data.type='ORTHO'
+    cam.data.ortho_scale=height*1.18
+    for name, direction in [('front',(0,-1,0)),('side',(1,0,0)),('back',(0,1,0))]:
+        cam.location=center+Vector(direction)*height*3
+        cam.rotation_euler=(center-cam.location).to_track_quat('-Z','Y').to_euler()
+        scene.render.filepath=out+'/'+name+'.png'
+        bpy.ops.render.render(write_still=True)
+    # Face detail for internal review
+    cam.location=center+Vector((0,-1,0))*height*3+Vector((0,0,height*0.40))
+    face=center+Vector((0,0,height*0.40))
+    cam.rotation_euler=(face-cam.location).to_track_quat('-Z','Y').to_euler()
+    cam.data.ortho_scale=height*0.24
+    scene.render.filepath=out+'/face.png'
     bpy.ops.render.render(write_still=True)
+
+# MPFB macro endpoints: 0 and 1. Both exported independently.
+generate('female', 0.0, 0.48, 0.48, 0.52)
+generate('male', 1.0, 0.72, 0.48, 0.65)
