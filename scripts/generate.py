@@ -159,7 +159,12 @@ def generate(label, gender, muscle, weight, height_param):
             lower_chest = bell(z,0.710,0.030)*bell(x,0.055,0.048)
             delta = forward*(0.013*pec-0.006*lower_chest+0.003*ribs)
         else:
-            delta = forward*(thorax*upper_torso+0.004*ribs)
+            # Independent female thorax contour: broad upper transition and
+            # gradual lower transition, rather than additional global volume.
+            upper_transition = bell(z,0.758,0.045)*bell(x,0.060,0.048)
+            lower_transition = bell(z,0.700,0.037)*bell(x,0.060,0.050)
+            central_transition = bell(z,0.735,0.052)*bell(x,0.018,0.024)
+            delta = forward*(0.008*upper_transition+0.006*lower_transition+0.002*central_transition+0.003*ribs)
         delta -= back*(0.012*shoulder+0.005*ribs+rear_pelvis*pelvis-0.002*spine)
         coords[i].y += front*h*delta*lateral
     # Quantify the actual silhouette change, not just the morph values.
