@@ -80,6 +80,40 @@ for sex in ("male","female"):
                     b.data.materials.append(mat)
                     for poly in b.data.polygons:
                         poly.material_index=0
+                # Rear anatomical refinement on the body only, retaining topology.
+                body=baked[0]
+                mesh=body.data
+                mesh.update()
+                world=body.matrix_world.copy()
+                inverse=world.inverted()
+                pts=[world@v.co for v in mesh.vertices]
+                low=min(p.z for p in pts)
+                h=max(p.z for p in pts)-low
+                cx=(min(p.x for p in pts)+max(p.x for p in pts))/2
+                # Blender human assets face -Y. Use outward normals to isolate rear.
+                normal_matrix=world.to_3x3().inverted().transposed()
+                def bell(t,c,w):
+                    return math.exp(-((t-c)/w)**2)
+                moved=[]
+                for v,p in zip(mesh.vertices,pts):
+                    z=(p.z-low)/h
+                    x=abs(p.x-cx)/h
+                    n=(normal_matrix@v.normal).normalized()
+                    rear=max(0.0,n.y)**2
+                    # Broad scapular and paraspinal relief, with soft transitions.
+                    scap=bell(z,0.765,0.055)*bell(x,0.062,0.035)
+                    erector=bell(z,0.66,0.10)*bell(x,0.021,0.014)
+                    spine=bell(z,0.71,0.11)*bell(x,0.0,0.010)
+                    lat=bell(z,0.715,0.065)*bell(x,0.087,0.029)
+                    strength=1.0 if sex=="male" else 0.65
+                    if style=="stylized":
+                        strength*=0.65
+                    delta=h*rear*strength*(0.0035*scap+0.0025*erector+0.0025*lat-0.0015*spine)
+                    v.co=inverse@(p+Vector((0,delta,0)))
+                    moved.append(abs(delta)/h)
+                mesh.update()
+                assert max(moved)<0.009
+                report[sex+"-"+style+"-rear-refinement"]={"max_relative_displacement":max(moved),"vertices_changed":sum(d>0.0001 for d in moved),"method":"rear_normal_mask_v1"}
                 claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True)
                 with open(claypath,"rb") as stream:
@@ -90,4 +124,4 @@ for sex in ("male","female"):
             for b in baked+copies:
                 bpy.data.objects.remove(b,do_unlink=True)
 with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
-with open(out+"/SOURCE.txt","w") as f: f.write("Blender Studio Human Base Meshes v1.4.1, CC0 1.0. https://download.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip\nStatic comparison exports; no anatomical edits.\n")
+with open(out+"/SOURCE.txt","w") as f: f.write("Blender Studio Human Base Meshes v1.4.1, CC0 1.0. https://download.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip\nOriginal base/detail exports retained; clay variants include experimental rear refinement.\n")
