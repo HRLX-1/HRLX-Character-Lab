@@ -16,6 +16,23 @@ def generate(label, gender, muscle, weight, height_param):
     params = TargetService.get_default_macro_info_dict()
     params.update(gender=gender, age=0.5, muscle=muscle, weight=weight, height=height_param)
     body = HumanService.create_human(macro_detail_dict=params)
+    # Anatomical morphs from the pinned MPFB target library.
+    common = {"torso/torso-muscle-dorsi-incr": 0.22,
+              "torso/torso-scale-depth-incr": 0.12,
+              "head/head-back-scale-depth-incr": 0.08}
+    specific = ({"buttocks/buttocks-volume-incr": 0.24,
+                 "hip/hip-scale-depth-incr": 0.16,
+                 "hip/hip-scale-horiz-incr": 0.10}
+                if label == "female" else
+                {"torso/torso-vshape-incr": 0.20,
+                 "torso/measure-shoulder-dist-incr": 0.15,
+                 "chin/chin-width-incr": 0.12,
+                 "buttocks/buttocks-volume-incr": 0.12})
+    morphs = {**common, **specific}
+    for target, weight_value in morphs.items():
+        path = os.path.join(dest, "data", "targets", target + ".target.gz")
+        assert os.path.isfile(path), path
+        TargetService.load_target(body, path, weight=weight_value)
     body.name = "HRLX_BaseHuman"
     bpy.context.view_layer.objects.active = body
     body.select_set(True)
@@ -50,7 +67,7 @@ def generate(label, gender, muscle, weight, height_param):
     bpy.ops.export_scene.gltf(filepath=out+"/base.glb", export_format='GLB', use_selection=True)
     assert os.path.getsize(out+"/base.glb") > 10000
     body.data.calc_loop_triangles()
-    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), glb_bytes=os.path.getsize(out+"/base.glb"))
+    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), morphs=morphs, glb_bytes=os.path.getsize(out+"/base.glb"))
     with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
     print("HUMAN_GENERATED", label, report)
     # Render three orthographic views of the actual mesh.
@@ -82,6 +99,22 @@ def generate(label, gender, muscle, weight, height_param):
         cam.rotation_euler=(center-cam.location).to_track_quat('-Z','Y').to_euler()
         scene.render.filepath=out+'/'+name+'.png'
         bpy.ops.render.render(write_still=True)
+    # Export progressively reduced meshes, keeping the master intact.
+    for level, ratio in [("lod1", 0.30), ("lod2", 0.10), ("lod3", 0.035)]:
+        obj = body.copy()
+        obj.data = body.data.copy()
+        bpy.context.collection.objects.link(obj)
+        bpy.ops.object.select_all(action='DESELECT')
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        dec = obj.modifiers.new("LOD reduction", 'DECIMATE')
+        dec.ratio = ratio
+        bpy.ops.object.modifier_apply(modifier=dec.name)
+        obj.data.calc_loop_triangles()
+        bpy.ops.export_scene.gltf(filepath=out+"/"+level+".glb", export_format='GLB', use_selection=True)
+        report[level] = {"triangles":len(obj.data.loop_triangles), "bytes":os.path.getsize(out+"/"+level+".glb")}
+        bpy.data.objects.remove(obj, do_unlink=True)
+    with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
     # Face detail for internal review
     cam.location=center+Vector((0,-1,0))*height*3+Vector((0,0,height*0.40))
     face=center+Vector((0,0,height*0.40))
