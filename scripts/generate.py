@@ -37,7 +37,22 @@ def generate(label, gender, muscle, weight, height_param):
         face[f"cheek/{side}-cheek-bones-incr"] = 0.16 if label == "female" else 0.12
         face[f"eyes/{side}-eye-scale-incr"] = 0.10 if label == "female" else 0.04
         face[f"eyes/{side}-eye-bag-decr"] = 0.12
-    morphs = {**common, **specific, **face}
+    # Adult garment-fit proportions: fuller silhouettes without added topology.
+    fit = {"torso/torso-scale-depth-incr": 0.22,
+           "torso/torso-muscle-dorsi-incr": 0.30}
+    if label == "female":
+        fit.update({"breast/breast-point-decr": 0.28,
+                    "torso/measure-bust-circ-incr": 0.12,
+                    "buttocks/buttocks-volume-incr": 0.36,
+                    "hip/hip-scale-depth-incr": 0.24})
+    else:
+        fit.update({"torso/torso-muscle-pectoral-incr": 0.26,
+                    "torso/measure-shoulder-dist-incr": 0.24})
+    for side in ("l", "r"):
+        for region, limb in (("arms","upperarm"),("arms","lowerarm"),("legs","upperleg"),("legs","lowerleg")):
+            kind = "fat" if label == "female" else "muscle"
+            fit[f"{region}/{side}-{limb}-{kind}-incr"] = 0.12 if label == "female" else 0.20
+    morphs = {**common, **specific, **face, **fit}
     for target, weight_value in morphs.items():
         path = os.path.join(dest, "data", "targets", target + ".target.gz")
         assert os.path.isfile(path), path
@@ -167,5 +182,5 @@ def generate(label, gender, muscle, weight, height_param):
     bpy.ops.render.render(write_still=True)
 
 # MPFB macro endpoints: 0 and 1. Both exported independently.
-generate('female', 0.0, 0.48, 0.48, 0.52)
-generate('male', 1.0, 0.72, 0.48, 0.65)
+generate('female', 0.0, 0.48, 0.58, 0.52)
+generate('male', 1.0, 0.76, 0.58, 0.65)
