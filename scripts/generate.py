@@ -46,13 +46,16 @@ def generate(label, gender, muscle, weight, height_param):
                     "buttocks/buttocks-volume-incr": 0.36,
                     "hip/hip-scale-depth-incr": 0.24})
     else:
-        fit.update({"torso/torso-muscle-pectoral-incr": 0.26,
+        fit.update({"torso/torso-muscle-pectoral-incr": 0.14,
                     "torso/measure-shoulder-dist-incr": 0.24})
     for side in ("l", "r"):
         for region, limb in (("arms","upperarm"),("arms","lowerarm"),("legs","upperleg"),("legs","lowerleg")):
             kind = "fat" if label == "female" else "muscle"
-            fit[f"{region}/{side}-{limb}-{kind}-incr"] = 0.12 if label == "female" else 0.20
+            fit[f"{region}/{side}-{limb}-{kind}-incr"] = 0.12 if label == "female" else 0.10
     morphs = {**common, **specific, **face, **fit}
+    # Neutral base, not a fitness preset. Preserve editable topology.
+    morphs["torso/torso-muscle-dorsi-incr"] = 0.18
+    morphs["torso/torso-scale-depth-incr"] = 0.16
     for target, weight_value in morphs.items():
         path = os.path.join(dest, "data", "targets", target + ".target.gz")
         assert os.path.isfile(path), path
@@ -119,6 +122,8 @@ def generate(label, gender, muscle, weight, height_param):
     bpy.ops.export_scene.gltf(filepath=out+"/base.glb", export_format='GLB', use_selection=True)
     assert os.path.getsize(out+"/base.glb") > 10000
     body.data.calc_loop_triangles()
+    assert all(math.isfinite(c) for v in body.data.vertices for c in v.co), "Non-finite vertex"
+    assert all(p.area > 1e-12 for p in body.data.polygons), "Degenerate face"
     report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), morphs=morphs, glb_bytes=os.path.getsize(out+"/base.glb"))
     with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
     print("HUMAN_GENERATED", label, report)
@@ -182,5 +187,5 @@ def generate(label, gender, muscle, weight, height_param):
     bpy.ops.render.render(write_still=True)
 
 # MPFB macro endpoints: 0 and 1. Both exported independently.
-generate('female', 0.0, 0.48, 0.58, 0.52)
-generate('male', 1.0, 0.76, 0.58, 0.65)
+generate('female', 0.0, 0.50, 0.56, 0.52)
+generate('male', 1.0, 0.60, 0.56, 0.65)
