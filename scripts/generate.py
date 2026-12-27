@@ -46,7 +46,7 @@ def generate(label, gender, muscle, weight, height_param):
                     "buttocks/buttocks-volume-incr": 0.48,
                     "hip/hip-scale-depth-incr": 0.30})
     else:
-        fit.update({"torso/torso-muscle-pectoral-incr": 0.32,
+        fit.update({"torso/torso-muscle-pectoral-incr": 0.12,
                     "torso/measure-shoulder-dist-incr": 0.38})
     for side in ("l", "r"):
         for region, limb in (("arms","upperarm"),("arms","lowerarm"),("legs","upperleg"),("legs","lowerleg")):
@@ -135,38 +135,40 @@ def generate(label, gender, muscle, weight, height_param):
                 avg = sum((coords[j] for j in adj), Vector()) / len(adj)
                 nxt[i] += (avg-coords[i])*factor*masks[i]
             coords = nxt
-    # Broad, overlapping contours improve the neutral garment-fit silhouette.
-    # Preserve continuous geometry and existing vertex IDs.
+    # Replace additive chest bumps with a fitted surface envelope.
+    # Estimate front/back orientation from the known MPFB coordinate convention.
+    front = -1.0
+    # Fit ribcage baseline from lateral and lower thorax samples.
+    samples = [(abs(original[i].x)/h,(original[i].z-lo)/h,original[i].y)
+               for i in skin if 0.63 < (original[i].z-lo)/h < 0.80
+               and abs(original[i].x)/h < 0.13 and original[i].y < mid_y]
+    assert samples
     for i in skin:
         v = original[i]
         z = (v.z-lo)/h
         x = abs(v.x)/h
-        depth = (v.y-mid_y)*front/h
-        back = smoothstep(-depth/0.045)
-        forward = smoothstep(depth/0.045)
-        lateral = smoothstep((0.15-x)/0.05)
-        shoulder = bell(z,0.775,0.052)*bell(x,0.075,0.048)
-        ribs = bell(z,0.675,0.090)*bell(x,0.072,0.060)
-        spine = bell(z,0.715,0.105)*bell(x,0.0,0.020)
-        upper_torso = bell(z,0.735,0.055)*bell(x,0.059,0.049)
-        pelvis = bell(z,0.515,0.065)*bell(x,0.052,0.062)
-        # Shaping the thorax and pelvic volume independently helps front,
-        # side and three-quarter views, including future clothing fitting.
-        thorax = 0.010 if label == "female" else 0.009
-        rear_pelvis = 0.009 if label == "female" else 0.006
+        if not (0.655 < z < 0.805 and x < 0.125 and v.y < mid_y):
+            continue
+        # Interpolate baseline from neighboring ribcage surface, not chest peaks.
+        candidates = [(sx,sz,sy) for sx,sz,sy in samples
+                      if sx > 0.095 or sz < 0.685 or sz > 0.785]
+        if not candidates:
+            continue
+        nearest = sorted(candidates,key=lambda p: (p[0]-x)**2+(p[1]-z)**2)[:12]
+        weights = [1.0/((p[0]-x)**2+(p[1]-z)**2+0.00015) for p in nearest]
+        baseline = sum(p[2]*w for p,w in zip(nearest,weights))/sum(weights)
         if label == "male":
-            pec = bell(z,0.765,0.038)*bell(x,0.065,0.046)
-            lower_chest = bell(z,0.710,0.030)*bell(x,0.055,0.048)
-            delta = forward*(0.013*pec-0.006*lower_chest+0.003*ribs)
+            # Broad pectoral plate with upper fullness and a controlled lower edge.
+            q = ((x-0.055)/0.061)**4+((z-0.753)/0.045)**4
+            relief = 0.021*max(0.0,1.0-q)**1.5
         else:
-            # Independent female thorax contour: broad upper transition and
-            # gradual lower transition, rather than additional global volume.
-            upper_transition = bell(z,0.758,0.045)*bell(x,0.060,0.048)
-            lower_transition = bell(z,0.700,0.037)*bell(x,0.060,0.050)
-            central_transition = bell(z,0.735,0.052)*bell(x,0.018,0.024)
-            delta = forward*(0.008*upper_transition+0.006*lower_transition+0.002*central_transition+0.003*ribs)
-        delta -= back*(0.012*shoulder+0.005*ribs+rear_pelvis*pelvis-0.002*spine)
-        coords[i].y += front*h*delta*lateral
+            # Smooth continuous ellipsoidal thorax contour.
+            q = ((x-0.052)/0.052)**2+((z-0.733)/0.055)**2
+            relief = 0.028*max(0.0,1.0-q)**2
+        blend = smoothstep((z-0.655)/0.025)*smoothstep((0.805-z)/0.025)*smoothstep((0.125-x)/0.025)
+        target = baseline-h*relief
+        change = max(-0.027*h,min(0.027*h,target-coords[i].y))
+        coords[i].y += blend*change
     # Quantify the actual silhouette change, not just the morph values.
     section_metrics = {}
     for name, center in (("upper_torso",0.735),("ribcage",0.675),("pelvis",0.515)):
@@ -184,7 +186,7 @@ def generate(label, gender, muscle, weight, height_param):
     sculpt.value = 1.0
     distances = [(a-b).length/h for a,b in zip(coords,original)]
     sculpt_metrics = {"max_relative_displacement":max(distances), "mean_relative_displacement":sum(distances)/len(distances), "vertices_over_0_1_percent_height":sum(d>0.001 for d in distances)}
-    sculpt_metrics.update(main_skin_vertices=len(skin), section_depths=section_metrics, method="regional_taubin_contours_v2")
+    sculpt_metrics.update(main_skin_vertices=len(skin), section_depths=section_metrics, method="fitted_thorax_envelope_v1")
     assert all(math.isfinite(d) for d in distances)
     assert max(distances)<0.04, "Unexpected surface displacement"
     print("LOCAL_SCULPT", label, sculpt_metrics)
