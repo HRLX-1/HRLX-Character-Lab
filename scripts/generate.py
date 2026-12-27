@@ -28,7 +28,16 @@ def generate(label, gender, muscle, weight, height_param):
                  "torso/measure-shoulder-dist-incr": 0.15,
                  "chin/chin-width-incr": 0.12,
                  "buttocks/buttocks-volume-incr": 0.12})
-    morphs = {**common, **specific}
+    # Symmetric facial anatomy; keep all morphs editable in the master.
+    face = {"nose/nose-scale-depth-incr": 0.10,
+            "mouth/mouth-upperlip-volume-incr": 0.09,
+            "mouth/mouth-lowerlip-volume-incr": 0.08,
+            "chin/chin-prominent-incr": 0.10}
+    for side in ("l", "r"):
+        face[f"cheek/{side}-cheek-bones-incr"] = 0.16 if label == "female" else 0.12
+        face[f"eyes/{side}-eye-scale-incr"] = 0.10 if label == "female" else 0.04
+        face[f"eyes/{side}-eye-bag-decr"] = 0.12
+    morphs = {**common, **specific, **face}
     for target, weight_value in morphs.items():
         path = os.path.join(dest, "data", "targets", target + ".target.gz")
         assert os.path.isfile(path), path
@@ -115,6 +124,12 @@ def generate(label, gender, muscle, weight, height_param):
         report[level] = {"triangles":len(obj.data.loop_triangles), "bytes":os.path.getsize(out+"/"+level+".glb")}
         bpy.data.objects.remove(obj, do_unlink=True)
     with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
+    # Oblique views expose silhouette issues hidden by orthographic front/back.
+    for name, direction in [("rear_threequarter",(1,1,0.15)), ("front_threequarter",(1,-1,0.10))]:
+        cam.location=center+Vector(direction).normalized()*height*3
+        cam.rotation_euler=(center-cam.location).to_track_quat('-Z','Y').to_euler()
+        scene.render.filepath=out+'/'+name+'.png'
+        bpy.ops.render.render(write_still=True)
     # Face detail for internal review
     cam.location=center+Vector((0,-1,0))*height*3+Vector((0,0,height*0.40))
     face=center+Vector((0,0,height*0.40))
