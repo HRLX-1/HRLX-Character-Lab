@@ -58,9 +58,13 @@ jobs:
           tag="lab-run-${GITHUB_RUN_ID}"
           bundle="$RUNNER_TEMP/$tag.zip"
           (cd output && zip -qr "$bundle" .)
-          sha256sum "$bundle" > "$bundle.sha256"
+          runtime="$RUNNER_TEMP/$tag-runtime-candidate.zip"
+          (cd output && zip -q "$runtime" {male,female}/{base,lod1,lod2,lod3}.glb)
+          unzip -t "$runtime"
+          (cd "$RUNNER_TEMP" && sha256sum "$tag.zip" "$tag-runtime-candidate.zip" > "$tag.zip.sha256")
+          du -h "$bundle" "$runtime"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Archive already exists; preserving original."
           else
-            gh release create "$tag" "$bundle" "$bundle.sha256" --target "$GITHUB_SHA" --title "Character Lab run $GITHUB_RUN_NUMBER" --notes "Automated technical validation passed. Visual approval and game readiness are not implied. Source: $GITHUB_SHA" --prerelease --latest=false
+            gh release create "$tag" "$bundle" "$runtime" "$bundle.sha256" --target "$GITHUB_SHA" --title "Character Lab run $GITHUB_RUN_NUMBER" --notes "Automated technical validation passed. Visual approval and game readiness are not implied. Source: $GITHUB_SHA" --prerelease --latest=false
           fi
