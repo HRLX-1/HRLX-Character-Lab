@@ -48,6 +48,34 @@ def generate(label, gender, muscle, weight, height_param):
     # Preserve the editable MPFB source, then bake evaluated geometry for export.
     os.makedirs(os.path.join("output", label), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join("output", label, "editable.blend")))
+    # Export a separate skinned candidate before static mesh baking.
+    rig = HumanService.add_builtin_rig(body, "game_engine")
+    assert rig.type == 'ARMATURE' and len(rig.data.bones) > 0
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action='DESELECT')
+    body.select_set(True)
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = body
+    rig_path = os.path.abspath(os.path.join("output", label, "rigged.glb"))
+    bpy.ops.export_scene.gltf(filepath=rig_path, export_format='GLB', use_selection=True, export_skins=True)
+    # Inspect the GLB JSON chunk for actual skin and joint attributes.
+    import struct
+    with open(rig_path, "rb") as stream:
+        magic, version, total, length, kind = struct.unpack("<4sIIII", stream.read(20))
+        assert magic == b"glTF" and version == 2 and kind == 0x4E4F534A
+        gltf = json.loads(stream.read(length))
+    assert gltf.get("skins"), "Missing exported skin"
+    assert any("JOINTS_0" in p["attributes"] and "WEIGHTS_0" in p["attributes"] for m in gltf["meshes"] for p in m["primitives"]), "Missing vertex weights"
+    rig_report = {"bones":len(rig.data.bones), "joints":len(gltf["skins"][0]["joints"]), "bytes":os.path.getsize(rig_path)}
+    with open(os.path.join("output", label, "rig-report.json"), "w") as f:
+        json.dump(rig_report, f, indent=2)
+    print("RIG_VALIDATED", label, rig_report)
+    # Keep the existing static pipeline separate from the experimental rig.
+    body.parent = None
+    for modifier in list(body.modifiers):
+        if modifier.type == 'ARMATURE':
+            body.modifiers.remove(modifier)
+    bpy.data.objects.remove(rig, do_unlink=True)
     bpy.context.view_layer.update()
     evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
     mesh = bpy.data.meshes.new_from_object(evaluated)
