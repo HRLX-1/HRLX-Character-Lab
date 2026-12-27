@@ -41,10 +41,10 @@ def generate(label, gender, muscle, weight, height_param):
     fit = {"torso/torso-scale-depth-incr": 0.22,
            "torso/torso-muscle-dorsi-incr": 0.30}
     if label == "female":
-        fit.update({"breast/breast-point-decr": 0.65,
-                    "torso/measure-bust-circ-incr": 0.25,
-                    "buttocks/buttocks-volume-incr": 0.36,
-                    "hip/hip-scale-depth-incr": 0.24})
+        fit.update({"breast/breast-point-decr": 0.82,
+                    "torso/measure-bust-circ-incr": 0.40,
+                    "buttocks/buttocks-volume-incr": 0.48,
+                    "hip/hip-scale-depth-incr": 0.30})
     else:
         fit.update({"torso/torso-muscle-pectoral-incr": 0.14,
                     "torso/measure-shoulder-dist-incr": 0.24})
@@ -152,8 +152,8 @@ def generate(label, gender, muscle, weight, height_param):
         pelvis = bell(z,0.515,0.065)*bell(x,0.052,0.062)
         # Shaping the thorax and pelvic volume independently helps front,
         # side and three-quarter views, including future clothing fitting.
-        thorax = 0.007 if label == "female" else 0.009
-        rear_pelvis = 0.007 if label == "female" else 0.006
+        thorax = 0.010 if label == "female" else 0.009
+        rear_pelvis = 0.009 if label == "female" else 0.006
         delta = forward*(thorax*upper_torso+0.004*ribs)
         delta -= back*(0.012*shoulder+0.005*ribs+rear_pelvis*pelvis-0.002*spine)
         coords[i].y += front*h*delta*lateral
