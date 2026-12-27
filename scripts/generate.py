@@ -194,10 +194,43 @@ def generate(label, gender, muscle, weight, height_param):
     sub.subdivision_type = 'CATMULL_CLARK'
     sub.levels = 2
     bpy.ops.object.modifier_apply(modifier=sub.name)
+    # Refine the subdivided surface with a bounded, local relaxation pass.
+    smooth = master.modifiers.new("High resolution surface relaxation", 'SMOOTH')
+    smooth.factor = 0.35
+    smooth.iterations = 3
+    bpy.ops.object.modifier_apply(modifier=smooth.name)
     master.data.calc_loop_triangles()
     high_triangles = len(master.data.loop_triangles)
     assert high_triangles > len(body.data.polygons)*4
     bpy.ops.wm.save_as_mainfile(filepath=out+"/sculpt-master.blend")
+    # Bake tangent-space normals from the high-resolution source onto the base.
+    bpy.context.view_layer.objects.active = body
+    assert body.data.uv_layers.active is not None, "Base mesh requires UVs"
+    image = bpy.data.images.new(label+"_normal", width=1024, height=1024, alpha=False)
+    image.colorspace_settings.name = 'Non-Color'
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tex.image = image
+    mat.node_tree.nodes.active = tex
+    bpy.ops.object.select_all(action='DESELECT')
+    master.select_set(True)
+    body.select_set(True)
+    bpy.context.view_layer.objects.active = body
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.samples = 16
+    scene.render.bake.use_selected_to_active = True
+    scene.render.bake.cage_extrusion = float(body.dimensions.z)*0.008
+    scene.render.bake.max_ray_distance = float(body.dimensions.z)*0.025
+    scene.render.bake.margin = 8
+    bpy.ops.object.bake(type='NORMAL', normal_space='TANGENT')
+    image.filepath_raw = out+"/normal.png"
+    image.file_format = 'PNG'
+    image.save()
+    image.pack()
+    normal = mat.node_tree.nodes.new("ShaderNodeNormalMap")
+    mat.node_tree.links.new(tex.outputs["Color"], normal.inputs["Color"])
+    mat.node_tree.links.new(normal.outputs["Normal"], shader.inputs["Normal"])
+    assert os.path.getsize(out+"/normal.png") > 1000
     # Preserve the high-detail source separately, without inflating runtime GLBs.
     bpy.data.objects.remove(master, do_unlink=True)
     bpy.context.view_layer.objects.active = body
