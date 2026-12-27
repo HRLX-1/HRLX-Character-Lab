@@ -182,13 +182,33 @@ def generate(label, gender, muscle, weight, height_param):
         p.use_smooth = True
     out = os.path.abspath(os.path.join("output", label))
     os.makedirs(out, exist_ok=True)
+    # Separate high-detail sculpt master; runtime topology remains unchanged.
+    master = body.copy()
+    master.data = body.data.copy()
+    bpy.context.collection.objects.link(master)
+    master.name = "HRLX_HighDetailMaster"
+    bpy.ops.object.select_all(action='DESELECT')
+    master.select_set(True)
+    bpy.context.view_layer.objects.active = master
+    sub = master.modifiers.new("Sculpt surface subdivision", 'SUBSURF')
+    sub.subdivision_type = 'CATMULL_CLARK'
+    sub.levels = 2
+    bpy.ops.object.modifier_apply(modifier=sub.name)
+    master.data.calc_loop_triangles()
+    high_triangles = len(master.data.loop_triangles)
+    assert high_triangles > len(body.data.polygons)*4
+    bpy.ops.wm.save_as_mainfile(filepath=out+"/sculpt-master.blend")
+    # Preserve the high-detail source separately, without inflating runtime GLBs.
+    bpy.data.objects.remove(master, do_unlink=True)
+    bpy.context.view_layer.objects.active = body
+    body.select_set(True)
     bpy.ops.wm.save_as_mainfile(filepath=out+"/base.blend")
     bpy.ops.export_scene.gltf(filepath=out+"/base.glb", export_format='GLB', use_selection=True)
     assert os.path.getsize(out+"/base.glb") > 10000
     body.data.calc_loop_triangles()
     assert all(math.isfinite(c) for v in body.data.vertices for c in v.co), "Non-finite vertex"
     assert all(p.area > 1e-12 for p in body.data.polygons), "Degenerate face"
-    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), morphs=morphs, sculpt_metrics=sculpt_metrics, glb_bytes=os.path.getsize(out+"/base.glb"))
+    report = dict(vertices=len(body.data.vertices), triangles=len(body.data.loop_triangles), dimensions=list(body.dimensions), high_detail_triangles=high_triangles, morphs=morphs, sculpt_metrics=sculpt_metrics, glb_bytes=os.path.getsize(out+"/base.glb"))
     with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
     print("HUMAN_GENERATED", label, report)
     # Render three orthographic views of the actual mesh.
