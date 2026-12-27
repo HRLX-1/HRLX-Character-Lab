@@ -60,6 +60,48 @@ def generate(label, gender, muscle, weight, height_param):
         path = os.path.join(dest, "data", "targets", target + ".target.gz")
         assert os.path.isfile(path), path
         TargetService.load_target(body, path, weight=weight_value)
+    # Local surface relaxation on evaluated anatomical targets, before rigging.
+    # Use mesh adjacency and a bounded torso mask; preserve vertex IDs and weights.
+    bpy.context.view_layer.update()
+    keys = body.data.shape_keys
+    basis = keys.reference_key
+    coords = [v.co.copy() for v in basis.data]
+    for key in keys.key_blocks:
+        if key == basis or key.mute or not key.value:
+            continue
+        ref = key.relative_key
+        for i, v in enumerate(key.data):
+            coords[i] += (v.co - ref.data[i].co) * key.value
+    lo = min(v.z for v in coords)
+    hi = max(v.z for v in coords)
+    h = hi-lo
+    assert h > 0
+    neighbors = [set() for _ in coords]
+    for edge in body.data.edges:
+        a,b = edge.vertices
+        neighbors[a].add(b)
+        neighbors[b].add(a)
+    original = [v.copy() for v in coords]
+    def bell(t, center, width):
+        return math.exp(-((t-center)/width)**2)
+    masks = []
+    for v in original:
+        z = (v.z-lo)/h
+        x = abs(v.x)/h
+        masks.append(bell(z,0.70,0.12)*bell(x,0.07,0.12))
+    for _ in range(5):
+        nxt = [v.copy() for v in coords]
+        for i, adj in enumerate(neighbors):
+            if len(adj) < 3 or masks[i] < 0.05:
+                continue
+            avg = sum((coords[j] for j in adj), Vector()) / len(adj)
+            nxt[i] += (avg-coords[i])*0.28*masks[i]
+        coords = nxt
+    sculpt = body.shape_key_add(name="HRLX_LocalSurfaceRefinement", from_mix=False)
+    for i, v in enumerate(sculpt.data):
+        v.co = basis.data[i].co + coords[i]-original[i]
+    sculpt.value = 1.0
+    print("LOCAL_SCULPT", label, "max_displacement", max((a-b).length for a,b in zip(coords,original)))
     body.name = "HRLX_BaseHuman"
     bpy.context.view_layer.objects.active = body
     body.select_set(True)
@@ -89,7 +131,9 @@ def generate(label, gender, muscle, weight, height_param):
         json.dump(rig_report, f, indent=2)
     print("RIG_VALIDATED", label, rig_report)
     # Keep the existing static pipeline separate from the experimental rig.
+    world_matrix = body.matrix_world.copy()
     body.parent = None
+    body.matrix_world = world_matrix
     for modifier in list(body.modifiers):
         if modifier.type == 'ARMATURE':
             body.modifiers.remove(modifier)
@@ -110,7 +154,7 @@ def generate(label, gender, muscle, weight, height_param):
     mat.use_nodes = True
     shader = mat.node_tree.nodes.get("Principled BSDF")
     shader.inputs["Base Color"].default_value = mat.diffuse_color
-    shader.inputs["Roughness"].default_value = 0.52
+    shader.inputs["Roughness"].default_value = 0.72
     shader.inputs["Subsurface Weight"].default_value = 0.06
     body.data.materials.clear()
     body.data.materials.append(mat)
