@@ -26,7 +26,9 @@ jobs:
           set -o pipefail
           mkdir -p output
           /tmp/blender/blender -b --factory-startup --python-exit-code 1 --python scripts/generate.py 2>&1 | tee output/generation.log
-          for f in base.glb base.blend report.json front.png side.png back.png; do test -s "output/$f"; done
+          for gender in male female; do
+            for f in base.glb base.blend editable.blend report.json front.png side.png back.png face.png; do test -s "output/$gender/$f"; done
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
