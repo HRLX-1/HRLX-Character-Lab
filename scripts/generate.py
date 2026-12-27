@@ -72,53 +72,109 @@ def generate(label, gender, muscle, weight, height_param):
         ref = key.relative_key
         for i, v in enumerate(key.data):
             coords[i] += (v.co - ref.data[i].co) * key.value
-    lo = min(v.z for v in coords)
-    hi = max(v.z for v in coords)
-    h = hi-lo
-    assert h > 0
+    # Sculpt only the main connected skin surface; exclude separate helper meshes.
     neighbors = [set() for _ in coords]
     for edge in body.data.edges:
         a,b = edge.vertices
         neighbors[a].add(b)
         neighbors[b].add(a)
+    pending = set(range(len(coords)))
+    components = []
+    while pending:
+        seed = pending.pop()
+        component, stack = {seed}, [seed]
+        while stack:
+            i = stack.pop()
+            for j in neighbors[i]:
+                if j in pending:
+                    pending.remove(j)
+                    component.add(j)
+                    stack.append(j)
+        components.append(component)
+    skin = max(components, key=len)
+    assert len(skin) > 3000
     original = [v.copy() for v in coords]
+    lo = min(original[i].z for i in skin)
+    hi = max(original[i].z for i in skin)
+    h = hi-lo
+    assert h > 0
     def bell(t, center, width):
         return math.exp(-((t-center)/width)**2)
-    masks = []
-    for v in original:
+    def smoothstep(x):
+        x = max(0.0,min(1.0,x))
+        return x*x*(3-2*x)
+    def median(values):
+        ordered = sorted(values)
+        return ordered[len(ordered)//2]
+    torso = [original[i] for i in skin
+             if 0.53 < (original[i].z-lo)/h < 0.79 and abs(original[i].x)/h < 0.085]
+    assert torso
+    mid_y = median([v.y for v in torso])
+    # The MPFB front camera is -Y; use the facial protrusion to verify orientation.
+    head = [original[i] for i in skin
+            if 0.89 < (original[i].z-lo)/h < 0.96 and abs(original[i].x)/h < 0.025]
+    front = -1.0 if not head or median([v.y for v in head]) < mid_y else 1.0
+    masks = [0.0]*len(coords)
+    for i in skin:
+        v = original[i]
         z = (v.z-lo)/h
         x = abs(v.x)/h
-        masks.append(bell(z,0.70,0.12)*bell(x,0.07,0.12))
-    for _ in range(5):
-        nxt = [v.copy() for v in coords]
-        for i, adj in enumerate(neighbors):
-            if len(adj) < 3 or masks[i] < 0.05:
-                continue
-            avg = sum((coords[j] for j in adj), Vector()) / len(adj)
-            nxt[i] += (avg-coords[i])*0.28*masks[i]
-        coords = nxt
-    # Add broad anatomical surface contours, independent of the smoothing pass.
-    # Infer front direction from the nose region rather than assuming mesh orientation.
-    head = [v for v in original if 0.89 < (v.z-lo)/h < 0.96 and abs(v.x)/h < 0.035]
-    mid_y = sum(v.y for v in original)/len(original)
-    front = -1.0 if head and sum(v.y-mid_y for v in head)<0 else 1.0
-    for i,v in enumerate(original):
+        # Region falloffs protect arm sockets, waist seams, hands, and face.
+        torso_mask = bell(z,0.70,0.13)*bell(x,0.065,0.084)
+        pelvis_mask = bell(z,0.51,0.075)*bell(x,0.055,0.075)
+        masks[i] = max(torso_mask,pelvis_mask)*smoothstep((0.16-x)/0.045)
+    # Alternating Laplacian steps reduce angular transitions without the
+    # systematic volume shrinkage of repeated positive-only smoothing.
+    for _ in range(6):
+        for factor in (0.42,-0.44):
+            nxt = [v.copy() for v in coords]
+            for i in skin:
+                adj = neighbors[i]
+                if len(adj) < 3 or masks[i] < 0.025:
+                    continue
+                avg = sum((coords[j] for j in adj), Vector()) / len(adj)
+                nxt[i] += (avg-coords[i])*factor*masks[i]
+            coords = nxt
+    # Broad, overlapping contours improve the neutral garment-fit silhouette.
+    # Preserve continuous geometry and existing vertex IDs.
+    for i in skin:
+        v = original[i]
         z = (v.z-lo)/h
         x = abs(v.x)/h
         depth = (v.y-mid_y)*front/h
-        back = max(0.0,min(1.0,-depth/0.045))
-        forward = max(0.0,min(1.0,depth/0.045))
-        # Broad scapular and ribcage contours for a neutral adult garment base.
-        shoulder = bell(z,0.77,0.065)*bell(x,0.075,0.045)
-        ribs = bell(z,0.67,0.09)*bell(x,0.075,0.06)
-        spine = bell(z,0.71,0.11)*bell(x,0.0,0.018)
-        coords[i].y += front*h*(0.004*forward*ribs - back*(0.009*shoulder+0.004*ribs-0.003*spine))
+        back = smoothstep(-depth/0.045)
+        forward = smoothstep(depth/0.045)
+        lateral = smoothstep((0.15-x)/0.05)
+        shoulder = bell(z,0.775,0.052)*bell(x,0.075,0.048)
+        ribs = bell(z,0.675,0.090)*bell(x,0.072,0.060)
+        spine = bell(z,0.715,0.105)*bell(x,0.0,0.020)
+        upper_torso = bell(z,0.735,0.055)*bell(x,0.059,0.049)
+        pelvis = bell(z,0.515,0.065)*bell(x,0.052,0.062)
+        # Shaping the thorax and pelvic volume independently helps front,
+        # side and three-quarter views, including future clothing fitting.
+        thorax = 0.007 if label == "female" else 0.009
+        rear_pelvis = 0.007 if label == "female" else 0.006
+        delta = forward*(thorax*upper_torso+0.004*ribs)
+        delta -= back*(0.012*shoulder+0.005*ribs+rear_pelvis*pelvis-0.002*spine)
+        coords[i].y += front*h*delta*lateral
+    # Quantify the actual silhouette change, not just the morph values.
+    section_metrics = {}
+    for name, center in (("upper_torso",0.735),("ribcage",0.675),("pelvis",0.515)):
+        ids = [i for i in skin if abs((original[i].z-lo)/h-center)<0.025
+               and abs(original[i].x)/h<0.115]
+        if ids:
+            before = max(original[i].y for i in ids)-min(original[i].y for i in ids)
+            after = max(coords[i].y for i in ids)-min(coords[i].y for i in ids)
+            section_metrics[name] = {"before_relative_depth":before/h,
+                                     "after_relative_depth":after/h,
+                                     "delta_relative_depth":(after-before)/h}
     sculpt = body.shape_key_add(name="HRLX_LocalSurfaceRefinement", from_mix=False)
     for i, v in enumerate(sculpt.data):
         v.co = basis.data[i].co + coords[i]-original[i]
     sculpt.value = 1.0
     distances = [(a-b).length/h for a,b in zip(coords,original)]
     sculpt_metrics = {"max_relative_displacement":max(distances), "mean_relative_displacement":sum(distances)/len(distances), "vertices_over_0_1_percent_height":sum(d>0.001 for d in distances)}
+    sculpt_metrics.update(main_skin_vertices=len(skin), section_depths=section_metrics, method="regional_taubin_contours_v2")
     assert all(math.isfinite(d) for d in distances)
     assert max(distances)<0.04, "Unexpected surface displacement"
     print("LOCAL_SCULPT", label, sculpt_metrics)
