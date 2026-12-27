@@ -6,7 +6,7 @@ on:
       - '.github/workflows/generate-human.yml'
       - 'scripts/generate.py'
 permissions:
-  contents: read
+  contents: write
 jobs:
   generate:
     runs-on: ubuntu-24.04
@@ -48,3 +48,19 @@ jobs:
           name: human-generation
           path: output/
           retention-days: 3
+
+      - name: Archive validated generation
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="lab-run-${GITHUB_RUN_ID}"
+          bundle="$RUNNER_TEMP/$tag.zip"
+          (cd output && zip -qr "$bundle" .)
+          sha256sum "$bundle" > "$bundle.sha256"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Archive already exists; preserving original."
+          else
+            gh release create "$tag" "$bundle" "$bundle.sha256" --target "$GITHUB_SHA" --title "Character Lab run $GITHUB_RUN_NUMBER" --notes "Automated technical validation passed. Visual approval and game readiness are not implied. Source: $GITHUB_SHA" --prerelease --latest=false
+          fi
