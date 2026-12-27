@@ -41,8 +41,8 @@ def generate(label, gender, muscle, weight, height_param):
     fit = {"torso/torso-scale-depth-incr": 0.22,
            "torso/torso-muscle-dorsi-incr": 0.30}
     if label == "female":
-        fit.update({"breast/breast-point-decr": 0.28,
-                    "torso/measure-bust-circ-incr": 0.12,
+        fit.update({"breast/breast-point-decr": 0.65,
+                    "torso/measure-bust-circ-incr": 0.25,
                     "buttocks/buttocks-volume-incr": 0.36,
                     "hip/hip-scale-depth-incr": 0.24})
     else:
