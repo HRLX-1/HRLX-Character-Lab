@@ -1,4 +1,4 @@
-import bpy, os, sys, json
+import bpy, os, sys, json, struct
 from mathutils import Vector
 src=sys.argv[sys.argv.index("--")+1]
 bpy.ops.wm.open_mainfile(filepath=src)
@@ -42,6 +42,33 @@ for sex in ("male","female"):
             bpy.ops.export_scene.gltf(filepath=path,export_format="GLB",use_selection=True)
             assert os.path.getsize(path)>10000
             report[os.path.basename(path)]={"vertices":sum(len(b.data.vertices) for b in baked),"bytes":os.path.getsize(path)}
+            with open(path,"rb") as stream:
+                magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
+                assert magic==b"glTF" and kind==0x4E4F534A
+                doc=json.loads(stream.read(length))
+            report[os.path.basename(path)]["materials"]=doc.get("materials",[])
+            report[os.path.basename(path)]["textures"]=len(doc.get("textures",[]))
+            report[os.path.basename(path)]["images"]=len(doc.get("images",[]))
+            if level==2:
+                mat=bpy.data.materials.new("HRLX Neutral Clay")
+                mat.diffuse_color=(0.52,0.39,0.30,1)
+                mat.use_nodes=True
+                shader=mat.node_tree.nodes.get("Principled BSDF")
+                shader.inputs["Base Color"].default_value=mat.diffuse_color
+                shader.inputs["Roughness"].default_value=0.72
+                shader.inputs["Metallic"].default_value=0.0
+                for b in baked:
+                    b.data.materials.clear()
+                    b.data.materials.append(mat)
+                    for poly in b.data.polygons:
+                        poly.material_index=0
+                claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
+                bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True)
+                with open(claypath,"rb") as stream:
+                    magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
+                    clay=json.loads(stream.read(length))
+                assert any(m.get("pbrMetallicRoughness",{}).get("baseColorFactor") for m in clay.get("materials",[]))
+                report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
             for b in baked+copies:
                 bpy.data.objects.remove(b,do_unlink=True)
 with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
