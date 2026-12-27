@@ -1,0 +1,32 @@
+name: Blender MPFB smoke test
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/blender-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+          blender --version
+      - name: Fetch MPFB source
+        run: git clone --depth 1 https://github.com/makehumancommunity/mpfb2.git /tmp/mpfb2
+      - name: Check headless compatibility
+        run: |
+          mkdir -p output
+          blender -b --factory-startup --python-exit-code 1 --python-expr "import bpy; print('BLENDER_OK', bpy.app.version_string)" | tee output/blender.log
+          find /tmp/mpfb2 -maxdepth 3 -name '__init__.py' -o -name 'blender_manifest.toml' > output/mpfb-layout.txt
+          git -C /tmp/mpfb2 rev-parse HEAD > output/mpfb-revision.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-report
+          path: output/
+          retention-days: 3
