@@ -1,0 +1,35 @@
+name: Generate human
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/generate-human.yml'
+      - 'scripts/generate.py'
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Blender
+        run: |
+          curl -fL --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          mkdir -p /tmp/blender
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender --strip-components=1
+          /tmp/blender/blender --version
+      - name: Fetch pinned MPFB
+        run: git clone --depth 1 --branch v2.0.18 https://github.com/makehumancommunity/mpfb2.git /tmp/mpfb2
+      - name: Generate and render
+        run: |
+          set -o pipefail
+          mkdir -p output
+          /tmp/blender/blender -b --factory-startup --python-exit-code 1 --python scripts/generate.py 2>&1 | tee output/generation.log
+          for f in base.glb base.blend report.json front.png side.png back.png; do test -s "output/$f"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: human-generation
+          path: output/
+          retention-days: 3
