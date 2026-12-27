@@ -1,10 +1,15 @@
 import bpy, sys, os, json, math
 from mathutils import Vector
-sys.path.insert(0, "/tmp/mpfb2/src")
-import mpfb
-mpfb.register()
-from mpfb.services.humanservice import HumanService
-from mpfb.services.targetservice import TargetService
+import shutil, importlib
+repo = next(r for r in bpy.context.preferences.extensions.repos if r.module == "user_default")
+dest = os.path.join(repo.directory, "mpfb")
+shutil.copytree("/tmp/mpfb2/src/mpfb", dest, dirs_exist_ok=True)
+import addon_utils
+module = "bl_ext." + repo.module + ".mpfb"
+addon_utils.modules_refresh()
+assert addon_utils.enable(module, default_set=True) is not None, "MPFB enable failed"
+HumanService = importlib.import_module(module+".services.humanservice").HumanService
+TargetService = importlib.import_module(module+".services.targetservice").TargetService
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
 params = TargetService.get_default_macro_info_dict()
