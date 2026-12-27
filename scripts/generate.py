@@ -18,9 +18,19 @@ body = HumanService.create_human(macro_detail_dict=params)
 body.name = "HRLX_BaseHuman"
 bpy.context.view_layer.objects.active = body
 body.select_set(True)
-for mod in list(body.modifiers):
-    if mod.type == 'MASK':
-        bpy.ops.object.modifier_apply(modifier=mod.name)
+# Preserve the editable MPFB source, then bake evaluated geometry for export.
+os.makedirs("output", exist_ok=True)
+bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath("output/editable.blend"))
+bpy.context.view_layer.update()
+evaluated = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+mesh = bpy.data.meshes.new_from_object(evaluated)
+baked = bpy.data.objects.new("HRLX_BakedHuman", mesh)
+bpy.context.collection.objects.link(baked)
+baked.matrix_world = body.matrix_world.copy()
+bpy.data.objects.remove(body, do_unlink=True)
+body = baked
+bpy.context.view_layer.objects.active = body
+body.select_set(True)
 assert len(body.data.vertices) > 3000
 mat = bpy.data.materials.new("Neutral clay")
 mat.diffuse_color = (0.45, 0.34, 0.27, 1)
