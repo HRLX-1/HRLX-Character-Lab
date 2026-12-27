@@ -1,0 +1,33 @@
+name: Official Blender bodies comparison
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/official-bodies.yml'
+      - 'scripts/export_official.py'
+permissions:
+  contents: write
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download official bundle and Blender
+        run: |
+          curl -fL --retry 3 https://download.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip -o /tmp/humans.zip
+          unzip -q /tmp/humans.zip -d /tmp/humans
+          curl -fL --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+      - name: Convert original meshes
+        run: |
+          SRC=$(find /tmp/humans -name human_base_meshes_bundle.blend -print -quit)
+          test -n "$SRC"
+          /tmp/blender-4.5.3-linux-x64/blender -b --factory-startup --python-exit-code 1 --python scripts/export_official.py -- "$SRC"
+          test "$(find official-output -name '*.glb' | wc -l)" -eq 8
+          cd official-output
+          zip -q ../official-bodies.zip *
+      - name: Publish comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "official-bodies-${GITHUB_RUN_ID}" official-bodies.zip --title "Official Blender bodies comparison" --notes "Unmodified anatomy, static GLB exports from CC0 v1.4.1."
