@@ -9,7 +9,7 @@ os.makedirs(out,exist_ok=True)
 report={}
 game=os.environ.get("HRLX_GAME_BASE")=="1"
 for sex in ("male","female"):
-    for style in (("stylized",) if game else ("realistic","stylized")):
+    for style in (("realistic",) if game else ("realistic","stylized")):
         name="GEO-body_"+sex+"_"+style
         source=bpy.data.objects[name]
         for level in ((2,) if game else (0,2)):
@@ -24,7 +24,7 @@ for sex in ("male","female"):
                 obj.hide_viewport=False
                 for mod in obj.modifiers:
                     if mod.type=="MULTIRES":
-                        mod.levels=min(0 if game else level,mod.total_levels)
+                        mod.levels=min(level,mod.total_levels)
                 copies.append(obj)
             bpy.context.view_layer.update()
             baked=[]
@@ -87,17 +87,8 @@ for sex in ("male","female"):
                 # Rear anatomical refinement on the body only, retaining topology.
                 body=baked[0]
                 if game:
-                    bpy.ops.object.select_all(action="DESELECT")
-                    body.select_set(True)
-                    bpy.context.view_layer.objects.active=body
                     body.data.calc_loop_triangles()
-                    before=len(body.data.loop_triangles)
-                    if before>8000:
-                        dec=body.modifiers.new("Game base simplification","DECIMATE")
-                        dec.ratio=8000/before
-                        bpy.ops.object.modifier_apply(modifier=dec.name)
-                    body.data.calc_loop_triangles()
-                    report[sex+"-game-topology"]={"source_triangles":before,"body_triangles":len(body.data.loop_triangles),"body_vertices":len(body.data.vertices)}
+                    report[sex+"-game-topology"]={"body_triangles":len(body.data.loop_triangles),"body_vertices":len(body.data.vertices),"decimation":False}
                 mesh=body.data
                 mesh.update()
                 world=body.matrix_world.copy()
@@ -254,11 +245,11 @@ for sex in ("male","female"):
                 scene.render.fps=30
                 rig.animation_data_create()
                 clips=[]
-                for clip,frames,leg,arm_swing,knee in [
+                for clip,frames,leg,arm_swing,knee in ([] if game else [
                     ("Idle",60,0.0,0.0,0.0),
                     ("Walk",30,0.34,0.23,0.55),
                     ("Run",20,0.65,0.48,0.95),
-                    ("JointTest",60,0.48,0.55,0.8)]:
+                    ("JointTest",60,0.48,0.55,0.8)]):
                     action=bpy.data.actions.new(clip)
                     rig.animation_data.action=action
                     anchors={n["bone"]:[] for n in physics["bones"]}
@@ -392,7 +383,7 @@ for sex in ("male","female"):
                     variants[label]=float(np.max(np.linalg.norm(coords-xyz,axis=1)))
                 report[sex+"-"+style+"-morphs"]=variants
                 claypath=os.path.join(out,sex+"-game-base.glb" if game else sex+"-"+style+"-clay.glb")
-                bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS")
+                bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS",export_animations=not game)
                 with open(claypath,"rb") as stream:
                     magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
                     clay=json.loads(stream.read(length))
@@ -400,6 +391,7 @@ for sex in ("male","female"):
                 assert any(len(p.get("targets",[]))>=5 for m in clay["meshes"] for p in m["primitives"]), "Missing morph targets"
                 names=[a.get("name","") for a in clay.get("animations",[])]
                 assert all(c in names for c in clips), names
+                if game: assert not names, "Unexpected animations"
                 report[sex+"-"+style+"-animations"]={"clips":names,"fps":30,"diagnostic":True}
                 assert any("COLOR_0" in p["attributes"] for m in clay["meshes"] for p in m["primitives"]), "Missing portable skin colors"
                 report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
