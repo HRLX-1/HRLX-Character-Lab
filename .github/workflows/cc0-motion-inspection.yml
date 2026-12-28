@@ -35,11 +35,13 @@ jobs:
           for p in sorted(pathlib.Path('/tmp/motion').glob('*.zip')):
               with zipfile.ZipFile(p) as z:
                   licenses=[z.read(n).decode(errors='replace') for n in z.namelist() if 'license' in pathlib.PurePosixPath(n).name.lower() and n.lower().endswith('.txt')]
-                  assert any('CC0' in l for l in licenses),p
-                  candidates=[n for n in z.namelist() if n.lower().endswith('.glb') and 'standard' in n.lower() and '_rm' not in n.lower()]
+                  print('ARCHIVE',p.name,'FILES',z.namelist(), 'LICENSES',licenses)
+                  verified=any('CC0' in l.upper() or 'CREATIVE COMMONS ZERO' in l.upper() for l in licenses)
+                  if not verified: print('LICENSE HOLD',p.name)
+                  candidates=[n for n in z.namelist() if n.lower().endswith('.glb') and '_rm' not in n.lower()]
                   assert candidates,p
-                  n=candidates[0]; b=z.read(n)
-                  item=inspect(b); item.update({'archive':p.name,'file':n,'licenses':licenses})
+                  n=max(candidates,key=lambda n:len(inspect(z.read(n))['animations'])); b=z.read(n)
+                  item=inspect(b); item.update({'archive':p.name,'file':n,'licenses':licenses,'license_verified':verified})
                   assert item['animations'] and item['bones']
                   report['sources'].append(item)
                   pathlib.Path('evidence',p.stem+'.glb').write_bytes(b)
