@@ -176,9 +176,50 @@ for sex in ("male","female"):
                 # Fill any vertices not covered by heat weighting with nearest bone.
                 groups={b.name:body.vertex_groups.get(b.name) or body.vertex_groups.new(name=b.name) for b in arm.bones}
                 missing=[v for v in body.data.vertices if not any(g.weight>1e-6 for g in v.groups)]
+                # Smooth segment-distance fallback, excluding secondary bones.
+                deform=[b for b in arm.bones if b.use_deform]
                 for v in missing:
-                    nearest=min(arm.bones,key=lambda b:(v.co-b.head_local).length_squared)
-                    groups[nearest.name].add([v.index],1.0,"REPLACE")
+                    distances=[]
+                    for b in deform:
+                        axis=b.tail_local-b.head_local
+                        t=max(0.,min(1.,(v.co-b.head_local).dot(axis)/max(axis.length_squared,1e-12)))
+                        d=(v.co-(b.head_local+t*axis)).length
+                        distances.append((d,b.name))
+                    nearest=sorted(distances)[:4]
+                    weights=[1./(d*d+(h*.025)**2)**2 for d,_ in nearest]
+                    total=sum(weights)
+                    for (_,name),weight in zip(nearest,weights):
+                        groups[name].add([v.index],weight/total,"REPLACE")
+                # Diffuse weights across mesh adjacency to remove hard seams.
+                # Keep topology and geometry intact.
+                names=[b.name for b in deform]
+                indices={groups[n].index:i for i,n in enumerate(names)}
+                n=len(body.data.vertices)
+                w=np.zeros((n,len(names)),dtype=np.float32)
+                for v in body.data.vertices:
+                    for g in v.groups:
+                        if g.group in indices: w[v.index,indices[g.group]]=g.weight
+                edges=np.empty(len(body.data.edges)*2,dtype=np.int32)
+                body.data.edges.foreach_get("vertices",edges)
+                edge_u,edge_v=edges.reshape(-1,2).T
+                degree=np.bincount(np.r_[edge_u,edge_v],minlength=n).astype(np.float32)[:,None]
+                w/=np.maximum(w.sum(axis=1,keepdims=True),1e-12)
+                for _ in range(12):
+                    accum=np.zeros_like(w)
+                    np.add.at(accum,edge_u,w[edge_v])
+                    np.add.at(accum,edge_v,w[edge_u])
+                    w=np.where(degree>0,.45*w+.55*accum/np.maximum(degree,1),w)
+                top=np.argpartition(w,-4,axis=1)[:,-4:]
+                kept=np.zeros_like(w)
+                np.put_along_axis(kept,top,np.take_along_axis(w,top,axis=1),axis=1)
+                kept/=np.maximum(kept.sum(axis=1,keepdims=True),1e-12)
+                assert np.isfinite(kept).all()
+                assert np.allclose(kept.sum(axis=1),1,atol=1e-5)
+                for i,name in enumerate(names):
+                    group=groups[name]
+                    group.remove(list(range(n)))
+                    for j in np.flatnonzero(kept[:,i]>0):
+                        group.add([int(j)],float(kept[j,i]),"REPLACE")
                 assert all(any(g.weight>1e-6 for g in v.groups) for v in body.data.vertices)
                 for b in baked[1:]:
                     b.select_set(True)
@@ -265,6 +306,10 @@ for sex in ("male","female"):
                 # Validate evaluated deformation across every diagnostic clip.
                 import time
                 checks=[]
+                rest=np.empty(len(body.data.vertices)*3,dtype=np.float32)
+                body.data.vertices.foreach_get("co",rest)
+                rest=rest.reshape(-1,3)
+                edge_rest=np.linalg.norm(rest[edge_u]-rest[edge_v],axis=1)
                 for track in rig.animation_data.nla_tracks:
                     track.mute=True
                 for track in rig.animation_data.nla_tracks:
@@ -281,7 +326,9 @@ for sex in ("male","female"):
                         arr=arr.reshape(-1,3)
                         assert np.isfinite(arr).all(), "Nonfinite deformation"
                         assert len(arr)==len(body.data.vertices), "Topology changed"
-                        samples.append({"frame":int(frame),"bounds":(arr.max(axis=0)-arr.min(axis=0)).tolist()})
+                        valid=edge_rest>h*1e-5
+                        ratio=np.linalg.norm(arr[edge_u]-arr[edge_v],axis=1)[valid]/edge_rest[valid]
+                        samples.append({"frame":int(frame),"bounds":(arr.max(axis=0)-arr.min(axis=0)).tolist(),"edge_stretch_max":float(ratio.max()),"edge_stretch_p99":float(np.percentile(ratio,99)),"edges_over_2x":int(np.count_nonzero(ratio>2))})
                         ev.to_mesh_clear()
                     checks.append({"clip":track.name,"samples":samples,"evaluation_seconds":time.perf_counter()-started})
                     track.mute=True
