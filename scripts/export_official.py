@@ -183,7 +183,7 @@ for sex in ("male","female"):
                     body.select_set(True)
                     bpy.context.view_layer.objects.active=body
                     # First measured candidate, not a final production limit.
-                    target=4000
+                    target=16500
                     if ref_count>target:
                         dec=body.modifiers.new("Measured realistic surface candidate","DECIMATE")
                         dec.ratio=target/ref_count
@@ -442,7 +442,7 @@ for sex in ("male","female"):
                     key.value=0
                     variants[label]=float(np.max(np.linalg.norm(coords-xyz,axis=1)))
                 report[sex+"-"+style+"-morphs"]=variants
-                claypath=os.path.join(out,sex+"-game-extreme-test.glb" if game else sex+"-"+style+"-clay.glb")
+                claypath=os.path.join(out,sex+"-game-balanced.glb" if game else sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS",export_animations=not game)
                 if game: report[sex+"-lossless-compaction"]=compact_glb_exact(claypath)
                 with open(claypath,"rb") as stream:
