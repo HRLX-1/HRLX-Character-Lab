@@ -1,5 +1,7 @@
 import bpy, os, sys, json, struct, math
 from mathutils import Vector
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+from wardrobe_export import build_wardrobe
 src=sys.argv[sys.argv.index("--")+1]
 bpy.ops.wm.open_mainfile(filepath=src)
 out=os.path.abspath("official-output")
@@ -347,6 +349,7 @@ for sex in ("male","female"):
                         for face in faces:
                             fp.write("f "+" ".join(str(lookup[i]) for i in face)+"\n")
                     report[filename]={"vertices":len(ids),"faces":len(faces),"prototype":True,"attachment":"head"}
+                build_wardrobe(body,rig,baked,sex,style,h,out,report)
                 bpy.data.objects.remove(rig,do_unlink=True)
             for b in baked+copies:
                 bpy.data.objects.remove(b,do_unlink=True)
