@@ -7,11 +7,12 @@ bpy.ops.wm.open_mainfile(filepath=src)
 out=os.path.abspath("official-output")
 os.makedirs(out,exist_ok=True)
 report={}
+game=os.environ.get("HRLX_GAME_BASE")=="1"
 for sex in ("male","female"):
-    for style in ("realistic","stylized"):
+    for style in (("stylized",) if game else ("realistic","stylized")):
         name="GEO-body_"+sex+"_"+style
         source=bpy.data.objects[name]
-        for level in (0,2):
+        for level in ((2,) if game else (0,2)):
             bpy.ops.object.select_all(action="DESELECT")
             copies=[]
             for original in [source]+[bpy.data.objects[name+".eye."+side] for side in ("L","R") if name+".eye."+side in bpy.data.objects]:
@@ -23,7 +24,7 @@ for sex in ("male","female"):
                 obj.hide_viewport=False
                 for mod in obj.modifiers:
                     if mod.type=="MULTIRES":
-                        mod.levels=min(level,mod.total_levels)
+                        mod.levels=min(0 if game else level,mod.total_levels)
                 copies.append(obj)
             bpy.context.view_layer.update()
             baked=[]
@@ -41,16 +42,17 @@ for sex in ("male","female"):
                 b.select_set(True)
             bpy.context.view_layer.objects.active=baked[0]
             path=os.path.join(out,sex+"-"+style+("-base" if level==0 else "-detail")+".glb")
-            bpy.ops.export_scene.gltf(filepath=path,export_format="GLB",use_selection=True)
-            assert os.path.getsize(path)>10000
-            report[os.path.basename(path)]={"vertices":sum(len(b.data.vertices) for b in baked),"bytes":os.path.getsize(path)}
-            with open(path,"rb") as stream:
-                magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
-                assert magic==b"glTF" and kind==0x4E4F534A
-                doc=json.loads(stream.read(length))
-            report[os.path.basename(path)]["materials"]=doc.get("materials",[])
-            report[os.path.basename(path)]["textures"]=len(doc.get("textures",[]))
-            report[os.path.basename(path)]["images"]=len(doc.get("images",[]))
+            if not game: bpy.ops.export_scene.gltf(filepath=path,export_format="GLB",use_selection=True)
+            if not game:
+                assert os.path.getsize(path)>10000
+                report[os.path.basename(path)]={"vertices":sum(len(b.data.vertices) for b in baked),"bytes":os.path.getsize(path)}
+                with open(path,"rb") as stream:
+                    magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
+                    assert magic==b"glTF" and kind==0x4E4F534A
+                    doc=json.loads(stream.read(length))
+                report[os.path.basename(path)]["materials"]=doc.get("materials",[])
+                report[os.path.basename(path)]["textures"]=len(doc.get("textures",[]))
+                report[os.path.basename(path)]["images"]=len(doc.get("images",[]))
             if level==2:
                 mat=bpy.data.materials.new("HRLX Neutral Clay")
                 mat.diffuse_color=(0.48,0.285,0.205,1)
@@ -84,6 +86,18 @@ for sex in ("male","female"):
                         poly.material_index=0
                 # Rear anatomical refinement on the body only, retaining topology.
                 body=baked[0]
+                if game:
+                    bpy.ops.object.select_all(action="DESELECT")
+                    body.select_set(True)
+                    bpy.context.view_layer.objects.active=body
+                    body.data.calc_loop_triangles()
+                    before=len(body.data.loop_triangles)
+                    if before>8000:
+                        dec=body.modifiers.new("Game base simplification","DECIMATE")
+                        dec.ratio=8000/before
+                        bpy.ops.object.modifier_apply(modifier=dec.name)
+                    body.data.calc_loop_triangles()
+                    report[sex+"-game-topology"]={"source_triangles":before,"body_triangles":len(body.data.loop_triangles),"body_vertices":len(body.data.vertices)}
                 mesh=body.data
                 mesh.update()
                 world=body.matrix_world.copy()
@@ -377,7 +391,7 @@ for sex in ("male","female"):
                     key.value=0
                     variants[label]=float(np.max(np.linalg.norm(coords-xyz,axis=1)))
                 report[sex+"-"+style+"-morphs"]=variants
-                claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
+                claypath=os.path.join(out,sex+"-game-base.glb" if game else sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS")
                 with open(claypath,"rb") as stream:
                     magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
@@ -389,6 +403,10 @@ for sex in ("male","female"):
                 report[sex+"-"+style+"-animations"]={"clips":names,"fps":30,"diagnostic":True}
                 assert any("COLOR_0" in p["attributes"] for m in clay["meshes"] for p in m["primitives"]), "Missing portable skin colors"
                 report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
+                if game:
+                    bpy.data.objects.remove(rig,do_unlink=True)
+                    for b in baked+copies: bpy.data.objects.remove(b,do_unlink=True)
+                    continue
                 # Separate lightweight hair-cap prototypes fitted to the head surface.
                 # Export as OBJ components to preserve the existing 12-GLB comparison contract.
                 headpts=xyz/h
