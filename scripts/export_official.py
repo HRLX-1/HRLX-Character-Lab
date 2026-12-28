@@ -224,24 +224,50 @@ for sex in ("male","female"):
                 for b in baked[1:]:
                     b.select_set(True)
                 report[sex+"-"+style+"-rig"]={"bones":len(arm.bones),"fallback_vertices":len(missing),"experimental":True}
-                # Transfer a bounded share of existing skin weights to secondary bones.
-                for name in ("soft_chest.L","soft_chest.R","soft_hip.L","soft_hip.R"):
+                # Coherent tissue cores with C2-continuous attachment transitions.
+                # Transfer only the parent contribution, never limb weights.
+                coords=np.empty(n*3,dtype=np.float32)
+                body.data.vertices.foreach_get("co",coords)
+                coords=coords.reshape(-1,3)/h
+                tissue_names=["soft_chest.L","soft_chest.R","soft_hip.L","soft_hip.R"]
+                all_names=names+tissue_names
+                tissue_w=np.pad(kept,((0,0),(0,4)))
+                regional_edges={}
+                for name in tissue_names:
                     arm.bones[name].use_deform=True
-                group_names={g.index:g.name for g in body.vertex_groups}
-                for v in body.data.vertices:
-                    x,y,z=v.co/h
-                    side="L" if x>=0 else "R"
-                    for region,parent,cy,cz,wx,wz in (("chest","chest",-.065,.735,.038,.045),("hip","pelvis",.065,.49,.045,.055)):
-                        mask=math.exp(-((abs(x)-.05)/wx)**2-((z-cz)/wz)**2-((y-cy)/.055)**2)
-                        if (region=="chest" and y>=0) or (region=="hip" and y<=0): continue
-                        share=mask*(.48 if sex=="female" else .25)
-                        if share<.015: continue
-                        weights=[(g.group,g.weight) for g in v.groups if g.weight>0]
-                        total=sum(w for _,w in weights)
-                        if total<=0: continue
-                        for idx,w in weights:
-                            body.vertex_groups[idx].add([v.index],w*(1-share),"REPLACE")
-                        groups["soft_"+region+"."+side].add([v.index],total*share,"ADD")
+                    region,side=name[5:].split(".")
+                    sign=1 if side=="L" else -1
+                    parent="chest" if region=="chest" else "pelvis"
+                    cx,cy,cz,wx,wy,wz=(.047,-.065,.735,.047,.065,.055) if region=="chest" else (.055,.065,.49,.055,.065,.065)
+                    x,y,z=coords.T
+                    r=np.sqrt(((sign*x-cx)/wx)**2+((y-cy)/wy)**2+((z-cz)/wz)**2)
+                    t=np.clip((r-.35)/1.15,0,1)
+                    mask=1-t**3*(10-15*t+6*t*t)
+                    # Smooth midline and front/back attachment, no hard cutoff.
+                    side_t=np.clip(sign*x/.025,0,1)
+                    depth_t=np.clip((-y if region=="chest" else y)/.035,0,1)
+                    mask*=side_t**2*(3-2*side_t)*depth_t**2*(3-2*depth_t)
+                    pi=names.index(parent)
+                    si=all_names.index(name)
+                    transfer=tissue_w[:,pi]*mask
+                    tissue_w[:,pi]-=transfer
+                    tissue_w[:,si]=transfer
+                    regional_edges[name]=(mask[edge_u]>.15)&(mask[edge_v]>.15)
+                # Explicitly match the four-influence glTF runtime representation.
+                top=np.argpartition(tissue_w,-4,axis=1)[:,-4:]
+                final_w=np.zeros_like(tissue_w)
+                np.put_along_axis(final_w,top,np.take_along_axis(tissue_w,top,axis=1),axis=1)
+                final_w/=np.maximum(final_w.sum(axis=1,keepdims=True),1e-12)
+                assert np.isfinite(final_w).all() and np.allclose(final_w.sum(axis=1),1,atol=1e-5)
+                for i,name in enumerate(all_names):
+                    group=groups[name]
+                    changed=np.flatnonzero(np.abs(final_w[:,i]-(kept[:,i] if i<len(names) else 0))>1e-7)
+                    for j in changed:
+                        if final_w[j,i]>0:
+                            group.add([int(j)],float(final_w[j,i]),"REPLACE")
+                        else:
+                            group.remove([int(j)])
+                report[sex+"-"+style+"-tissue-weights"]={"method":"parent_only_smooth_core","max_influences":4,"regional_edge_counts":{k:int(v.sum()) for k,v in regional_edges.items()}}
                 # Baked inertial spring preview driven by animated attachment acceleration.
                 physics={"schema":"hrlx.secondary-motion.v1","units":"meters","mode":"baked","driver":"attachment_acceleration","bones":[]}
                 for side in ("L","R"):
@@ -352,6 +378,11 @@ for sex in ("male","female"):
                         valid=edge_rest>h*1e-5
                         ratio=np.linalg.norm(arr[edge_u]-arr[edge_v],axis=1)[valid]/edge_rest[valid]
                         samples.append({"frame":int(frame),"bounds":(arr.max(axis=0)-arr.min(axis=0)).tolist(),"edge_stretch_max":float(ratio.max()),"edge_stretch_p99":float(np.percentile(ratio,99)),"edges_over_2x":int(np.count_nonzero(ratio>2))})
+                        for region,mask in regional_edges.items():
+                            sel=mask & valid
+                            rr=np.linalg.norm(arr[edge_u[sel]]-arr[edge_v[sel]],axis=1)/edge_rest[sel]
+                            if len(rr):
+                                samples[-1].setdefault("tissue_strain",{})[region]={"p99_stretch":float(np.percentile(rr,99)),"p01_compression":float(np.percentile(rr,1)),"max_stretch":float(rr.max())}
                         ev.to_mesh_clear()
                     checks.append({"clip":track.name,"samples":samples,"evaluation_seconds":time.perf_counter()-started})
                     track.mute=True
