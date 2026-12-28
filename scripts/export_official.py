@@ -260,6 +260,33 @@ for sex in ("male","female"):
                     pb.rotation_euler=(0,0,0)
                 scene.frame_set(1)
                 # Export each NLA track as its own glTF animation.
+                # Validate evaluated deformation across every diagnostic clip.
+                import time
+                checks=[]
+                for track in rig.animation_data.nla_tracks:
+                    track.mute=True
+                for track in rig.animation_data.nla_tracks:
+                    track.mute=False
+                    samples=[]
+                    started=time.perf_counter()
+                    for frame in np.linspace(track.strips[0].frame_start,track.strips[0].frame_end,9):
+                        scene.frame_set(int(frame))
+                        dg=bpy.context.evaluated_depsgraph_get()
+                        ev=body.evaluated_get(dg)
+                        evaluated=ev.to_mesh()
+                        arr=np.empty(len(evaluated.vertices)*3,dtype=np.float32)
+                        evaluated.vertices.foreach_get("co",arr)
+                        arr=arr.reshape(-1,3)
+                        assert np.isfinite(arr).all(), "Nonfinite deformation"
+                        assert len(arr)==len(body.data.vertices), "Topology changed"
+                        samples.append({"frame":int(frame),"bounds":(arr.max(axis=0)-arr.min(axis=0)).tolist()})
+                        ev.to_mesh_clear()
+                    checks.append({"clip":track.name,"samples":samples,"evaluation_seconds":time.perf_counter()-started})
+                    track.mute=True
+                for track in rig.animation_data.nla_tracks:
+                    track.mute=False
+                scene.frame_set(1)
+                report[sex+"-"+style+"-deformation-checks"]=checks
                 claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS")
                 with open(claypath,"rb") as stream:
