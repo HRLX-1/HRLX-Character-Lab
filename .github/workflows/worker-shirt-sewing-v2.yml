@@ -1,0 +1,50 @@
+name: Worker shirt - digital sewing trial 02
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/worker-shirt-sewing-v2.yml'
+      - 'scripts/worker_shirt_sewing_v2.py'
+permissions:
+  contents: read
+jobs:
+  sew:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore pinned Blender
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /tmp/humans
+            /tmp/blender-4.5.3-linux-x64
+          key: official-assets-v1.4.1-blender-4.5.3-linux-x64-v1
+      - name: Download Blender if needed
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 4 https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          tar -xJf /tmp/blender.tar.xz -C /tmp
+      - name: Retrieve unchanged V6 from approved prior run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p input shirt-output
+          gh release download official-bodies-52381046234 --pattern official-bodies.zip --dir input
+          unzip -q input/official-bodies.zip -d input/v6
+          find input/v6 -type f
+          test -f input/v6/male-game-balanced.glb
+          sha256sum input/v6/male-game-balanced.glb > shirt-output/source.sha256
+      - name: Run real cloth simulation
+        run: |
+          python -m py_compile scripts/worker_shirt_sewing_v2.py
+          /tmp/blender-4.5.3-linux-x64/blender -b --factory-startup --python-exit-code 1 --python scripts/worker_shirt_sewing_v2.py -- "$PWD/input/v6/male-game-balanced.glb" "$PWD/shirt-output"
+          sha256sum -c shirt-output/source.sha256
+      - name: Upload HOLD candidate and diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-shirt-sewing-02-HOLD
+          path: shirt-output/
+          if-no-files-found: error
