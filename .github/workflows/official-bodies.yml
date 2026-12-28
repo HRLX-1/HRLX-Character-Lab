@@ -13,12 +13,31 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Restore official assets and Blender
+        id: official-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /tmp/humans
+            /tmp/blender-4.5.3-linux-x64
+          key: official-assets-v1.4.1-blender-4.5.3-linux-x64-v1
       - name: Download official bundle and Blender
+        if: steps.official-cache.outputs.cache-hit != 'true'
         run: |
-          curl -fL --retry 3 https://download.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip -o /tmp/humans.zip
+          curl -fL --retry 4 --retry-all-errors --retry-delay 5 https://download.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip -o /tmp/humans.zip
           unzip -q /tmp/humans.zip -d /tmp/humans
-          curl -fL --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          curl -fL --retry 4 --retry-all-errors --retry-delay 5 https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz -o /tmp/blender.tar.xz
           tar -xJf /tmp/blender.tar.xz -C /tmp
+          test -n "$(find /tmp/humans -name human_base_meshes_bundle.blend -print -quit)"
+          /tmp/blender-4.5.3-linux-x64/blender --version
+      - name: Save official assets and Blender
+        if: steps.official-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /tmp/humans
+            /tmp/blender-4.5.3-linux-x64
+          key: official-assets-v1.4.1-blender-4.5.3-linux-x64-v1
       - name: Convert original meshes
         run: |
           SRC=$(find /tmp/humans -name human_base_meshes_bundle.blend -print -quit)
