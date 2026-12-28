@@ -128,13 +128,62 @@ for sex in ("male","female"):
                 mesh.update()
                 assert max(moved)<0.009
                 report[sex+"-"+style+"-rear-refinement"]={"max_relative_displacement":float(np.max(moved)),"vertices_changed":int(np.count_nonzero(moved>0.0001)),"method":"rear_normal_mask_v1"}
+                # Experimental humanoid rig, automatic skin weights.
+                # Preserve the original static base/detail exports.
+                bpy.ops.object.select_all(action="DESELECT")
+                bpy.context.view_layer.objects.active=body
+                body.select_set(True)
+                bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
+                arm=bpy.data.armatures.new("HRLX Humanoid")
+                rig=bpy.data.objects.new("HRLX Humanoid",arm)
+                bpy.context.scene.collection.objects.link(rig)
+                bpy.context.view_layer.objects.active=rig
+                rig.select_set(True)
+                bpy.ops.object.mode_set(mode="EDIT")
+                def bone(name,a,b,parent=None):
+                    eb=arm.edit_bones.new(name)
+                    eb.head=Vector(a)*h
+                    eb.tail=Vector(b)*h
+                    if parent: eb.parent=arm.edit_bones[parent]
+                bone("pelvis",(0,0,.49),(0,0,.56))
+                bone("spine",(0,0,.56),(0,0,.68),"pelvis")
+                bone("chest",(0,0,.68),(0,0,.79),"spine")
+                bone("neck",(0,0,.79),(0,0,.85),"chest")
+                bone("head",(0,0,.85),(0,0,.99),"neck")
+                for side,sign in (("L",1),("R",-1)):
+                    def pt(x,z,y=0): return (sign*x,y,z)
+                    bone("clavicle."+side,pt(.02,.78),pt(.105,.78),"chest")
+                    bone("upper_arm."+side,pt(.105,.78),pt(.205,.65),"clavicle."+side)
+                    bone("forearm."+side,pt(.205,.65),pt(.28,.54),"upper_arm."+side)
+                    bone("hand."+side,pt(.28,.54),pt(.32,.49),"forearm."+side)
+                    bone("thigh."+side,pt(.055,.49),pt(.065,.27),"pelvis")
+                    bone("shin."+side,pt(.065,.27),pt(.065,.045),"thigh."+side)
+                    bone("foot."+side,pt(.065,.045),pt(.065,.025,-.075),"shin."+side)
+                bpy.ops.object.mode_set(mode="OBJECT")
+                bpy.ops.object.select_all(action="DESELECT")
+                body.select_set(True)
+                rig.select_set(True)
+                bpy.context.view_layer.objects.active=rig
+                bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+                # Fill any vertices not covered by heat weighting with nearest bone.
+                groups={b.name:body.vertex_groups.get(b.name) or body.vertex_groups.new(name=b.name) for b in arm.bones}
+                missing=[v for v in body.data.vertices if not any(g.weight>1e-6 for g in v.groups)]
+                for v in missing:
+                    nearest=min(arm.bones,key=lambda b:(v.co-b.head_local).length_squared)
+                    groups[nearest.name].add([v.index],1.0,"REPLACE")
+                assert all(any(g.weight>1e-6 for g in v.groups) for v in body.data.vertices)
+                for b in baked[1:]:
+                    b.select_set(True)
+                report[sex+"-"+style+"-rig"]={"bones":len(arm.bones),"fallback_vertices":len(missing),"experimental":True}
                 claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True)
                 with open(claypath,"rb") as stream:
                     magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
                     clay=json.loads(stream.read(length))
+                assert clay.get("skins"), "Missing exported skin"
                 assert any("COLOR_0" in p["attributes"] for m in clay["meshes"] for p in m["primitives"]), "Missing portable skin colors"
                 report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
+                bpy.data.objects.remove(rig,do_unlink=True)
             for b in baked+copies:
                 bpy.data.objects.remove(b,do_unlink=True)
 with open(out+"/report.json","w") as f: json.dump(report,f,indent=2)
