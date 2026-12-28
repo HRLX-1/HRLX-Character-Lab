@@ -26,7 +26,7 @@ permissions:
   contents: read
 jobs:
   motion:
-    if: ${{ !github.event.repository.private && ((github.event_name == 'workflow_dispatch' && inputs.authorized_public_reference) || (github.event_name == 'push' && github.event.head_commit.message == 'Run approved HRLX Motion Engine public smoke test')) }}
+    if: ${{ !github.event.repository.private && ((github.event_name == 'workflow_dispatch' && inputs.authorized_public_reference) || (github.event_name == 'push' && github.event.head_commit.message == 'Fix CPU runner dependencies and execute approved motion smoke')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -38,11 +38,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install native CPU runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgles2 libgl1 libglib2.0-0t64
       - name: Install CPU model runtime and run tests
         working-directory: motion-engine
         run: |
           python -m pip install -r requirements.txt
           python -m unittest discover -s tests
+          python -c "import ctypes; import pathlib; import mediapipe; ctypes.CDLL(str(pathlib.Path(mediapipe.__file__).parent / 'tasks/c/libmediapipe.so'))"
       - name: Download public reference and target (no credentials)
         shell: bash
         run: |
