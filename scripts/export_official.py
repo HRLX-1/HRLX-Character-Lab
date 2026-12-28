@@ -94,26 +94,40 @@ for sex in ("male","female"):
                 normal_matrix=world.to_3x3().inverted().transposed()
                 def bell(t,c,w):
                     return math.exp(-((t-c)/w)**2)
-                moved=[]
-                for v,p in zip(mesh.vertices,pts):
-                    z=(p.z-low)/h
-                    x=abs(p.x-cx)/h
-                    n=(normal_matrix@v.normal).normalized()
-                    rear=max(0.0,n.y)**2
-                    # Broad scapular and paraspinal relief, with soft transitions.
-                    scap=bell(z,0.765,0.055)*bell(x,0.062,0.035)
-                    erector=bell(z,0.66,0.10)*bell(x,0.021,0.014)
-                    spine=bell(z,0.71,0.11)*bell(x,0.0,0.010)
-                    lat=bell(z,0.715,0.065)*bell(x,0.087,0.029)
-                    strength=1.0 if sex=="male" else 0.65
-                    if style=="stylized":
-                        strength*=0.65
-                    delta=h*rear*strength*(0.0035*scap+0.0025*erector+0.0025*lat-0.0015*spine)
-                    v.co=inverse@(p+Vector((0,delta,0)))
-                    moved.append(abs(delta)/h)
+                # Snapshot normals before editing: avoid recalculating normals
+                # for the entire mesh after every individual vertex write.
+                import numpy as np
+                count=len(mesh.vertices)
+                normals=np.empty(count*3,dtype=np.float32)
+                coords=np.empty(count*3,dtype=np.float32)
+                mesh.vertices.foreach_get("normal",normals)
+                mesh.vertices.foreach_get("co",coords)
+                normals=normals.reshape(-1,3)
+                coords=coords.reshape(-1,3)
+                nm=np.array(normal_matrix)
+                wn=normals@nm.T
+                wn/=np.maximum(np.linalg.norm(wn,axis=1,keepdims=True),1e-8)
+                p=np.array(pts)
+                z=(p[:,2]-low)/h
+                x=np.abs(p[:,0]-cx)/h
+                rear=np.maximum(0,wn[:,1])**2
+                def bell(t,c,w):
+                    return np.exp(-((t-c)/w)**2)
+                scap=bell(z,0.765,0.055)*bell(x,0.062,0.035)
+                erector=bell(z,0.66,0.10)*bell(x,0.021,0.014)
+                spine=bell(z,0.71,0.11)*bell(x,0.0,0.010)
+                lat=bell(z,0.715,0.065)*bell(x,0.087,0.029)
+                strength=(1.0 if sex=="male" else 0.65)*(0.65 if style=="stylized" else 1.0)
+                delta=h*rear*strength*(0.0035*scap+0.0025*erector+0.0025*lat-0.0015*spine)
+                direction=np.array(inverse.to_3x3()@Vector((0,1,0)))
+                coords+=delta[:,None]*direction[None,:]
+                moved=np.abs(delta)/h
+                assert np.isfinite(coords).all()
+                mesh.vertices.foreach_set("co",coords.ravel())
+                print("Rear refinement:",sex,style,count,"vertices",flush=True)
                 mesh.update()
                 assert max(moved)<0.009
-                report[sex+"-"+style+"-rear-refinement"]={"max_relative_displacement":max(moved),"vertices_changed":sum(d>0.0001 for d in moved),"method":"rear_normal_mask_v1"}
+                report[sex+"-"+style+"-rear-refinement"]={"max_relative_displacement":float(np.max(moved)),"vertices_changed":int(np.count_nonzero(moved>0.0001)),"method":"rear_normal_mask_v1"}
                 claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True)
                 with open(claypath,"rb") as stream:
