@@ -1,0 +1,53 @@
+name: V2 CC0 motion compatibility
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cc0-motion-inspection.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify motion sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p evidence /tmp/v6 /tmp/motion
+          gh release download official-bodies-52381046234 -p '*.zip' -D /tmp/v6
+          for f in /tmp/v6/*.zip; do unzip -oq "$f" -d /tmp/v6; done
+          curl -fL --retry 3 https://github.com/WaviestSun/atelier-packs/releases/download/characters-1/Universal-Animation-Library-Standard.zip -o /tmp/motion/ual1.zip
+          curl -fL --retry 3 https://github.com/WaviestSun/atelier-packs/releases/download/packs-2/Universal-Animation-Library-2-Standard.zip -o /tmp/motion/ual2.zip
+          echo 'cc73fc4e495b82958207316596317a3f40b9fa38065bde1027937452da537724  /tmp/motion/ual1.zip' | sha256sum -c -
+          echo '4008ea208a604773a2b2177d965f0f5d3195498b5bf838c3f5785d68e95f2a68  /tmp/motion/ual2.zip' | sha256sum -c -
+          python - <<'PY'
+          import pathlib, zipfile, json, struct
+          def inspect(b):
+              assert b[:4]==b'glTF'
+              n,t=struct.unpack_from('<II',b,12)
+              assert t==0x4e4f534a
+              d=json.loads(b[20:20+n])
+              nodes=d['nodes']
+              return {'bones':[{'index':i,'name':nodes[i].get('name'),'children':nodes[i].get('children',[]),'rotation':nodes[i].get('rotation'),'translation':nodes[i].get('translation'),'matrix':nodes[i].get('matrix')} for i in sorted(set(j for s in d.get('skins',[]) for j in s['joints']))],'animations':[{'name':a.get('name'),'channels':len(a['channels'])} for a in d.get('animations',[])]}
+          report={'status':'HOLD','target':inspect(next(pathlib.Path('/tmp/v6').rglob('male-game-balanced.glb')).read_bytes()),'sources':[]}
+          for p in sorted(pathlib.Path('/tmp/motion').glob('*.zip')):
+              with zipfile.ZipFile(p) as z:
+                  licenses=[z.read(n).decode(errors='replace') for n in z.namelist() if 'license' in pathlib.PurePosixPath(n).name.lower() and n.lower().endswith('.txt')]
+                  assert any('CC0' in l for l in licenses),p
+                  candidates=[n for n in z.namelist() if n.lower().endswith('.glb') and 'standard' in n.lower() and '_rm' not in n.lower()]
+                  assert candidates,p
+                  n=candidates[0]; b=z.read(n)
+                  item=inspect(b); item.update({'archive':p.name,'file':n,'licenses':licenses})
+                  assert item['animations'] and item['bones']
+                  report['sources'].append(item)
+                  pathlib.Path('evidence',p.stem+'.glb').write_bytes(b)
+          pathlib.Path('evidence/report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cc0-motion-source-HOLD
+          path: evidence/
