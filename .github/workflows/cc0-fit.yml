@@ -1,0 +1,48 @@
+name: CC0 V6 fitting reference
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cc0-fit.yml'
+      - 'scripts/cc0_fit.py'
+permissions:
+  contents: read
+jobs:
+  fit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/blender-4.5.3-linux-x64
+          key: cc0-fit-blender-4.5.3
+      - name: Download sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/v6 /tmp/shirts
+          gh release download official-bodies-52381046234 -p '*.zip' -D /tmp/v6
+          for f in /tmp/v6/*.zip; do unzip -oq "$f" -d /tmp/v6; done
+          curl -fL --retry 3 https://files.makehumancommunity.org/asset_packs/shirts01/shirts01_cc0.zip -o /tmp/shirts.zip
+          echo 'a5a723b0e84a109bb190fcfeac7f1de4138d875da3e30fe5b3340eac9f38bcd3  /tmp/shirts.zip' | sha256sum -c -
+          unzip -oq /tmp/shirts.zip -d /tmp/shirts
+          if [ ! -x /tmp/blender-4.5.3-linux-x64/blender ]; then
+            curl -fL --retry 3 https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz -o /tmp/blender.tar.xz
+            tar -xJf /tmp/blender.tar.xz -C /tmp
+          fi
+      - uses: actions/cache/save@v4
+        with:
+          path: /tmp/blender-4.5.3-linux-x64
+          key: cc0-fit-blender-4.5.3
+      - name: Export reference
+        run: |
+          BODY=$(find /tmp/v6 -name male-game-balanced.glb -print -quit)
+          SHIRT=$(find /tmp/shirts -iname crude_male_shirt.obj -print -quit)
+          test -n "$BODY" && test -n "$SHIRT"
+          echo "67390b1eb52b91fc7809c02e1187405461212ed5c0aa026debdaab4d73f315ea  $BODY" | sha256sum -c -
+          /tmp/blender-4.5.3-linux-x64/blender -b --factory-startup --python-exit-code 1 --python scripts/cc0_fit.py -- "$BODY" "$SHIRT" output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cc0-v6-dressed-HOLD
+          path: output/
+          if-no-files-found: error
