@@ -224,53 +224,14 @@ for sex in ("male","female"):
                 for b in baked[1:]:
                     b.select_set(True)
                 report[sex+"-"+style+"-rig"]={"bones":len(arm.bones),"fallback_vertices":len(missing),"experimental":True}
-                # Coherent tissue cores with C2-continuous attachment transitions.
-                # Transfer only the parent contribution, never limb weights.
-                coords=np.empty(n*3,dtype=np.float32)
-                body.data.vertices.foreach_get("co",coords)
-                coords=coords.reshape(-1,3)/h
-                tissue_names=["soft_chest.L","soft_chest.R","soft_hip.L","soft_hip.R"]
-                all_names=names+tissue_names
-                tissue_w=np.pad(kept,((0,0),(0,4)))
+                # Production raw base: retain secondary skeleton but no tissue influence.
                 regional_edges={}
-                for name in tissue_names:
-                    arm.bones[name].use_deform=True
-                    region,side=name[5:].split(".")
-                    sign=1 if side=="L" else -1
-                    parent="chest" if region=="chest" else "pelvis"
-                    cx,cy,cz,wx,wy,wz=(.047,-.065,.735,.047,.065,.055) if region=="chest" else (.055,.065,.49,.055,.065,.065)
-                    x,y,z=coords.T
-                    r=np.sqrt(((sign*x-cx)/wx)**2+((y-cy)/wy)**2+((z-cz)/wz)**2)
-                    t=np.clip((r-.35)/1.15,0,1)
-                    mask=1-t**3*(10-15*t+6*t*t)
-                    # Smooth midline and front/back attachment, no hard cutoff.
-                    side_t=np.clip(sign*x/.025,0,1)
-                    depth_t=np.clip((-y if region=="chest" else y)/.035,0,1)
-                    mask*=side_t**2*(3-2*side_t)*depth_t**2*(3-2*depth_t)
-                    pi=names.index(parent)
-                    si=all_names.index(name)
-                    transfer=tissue_w[:,pi]*mask
-                    tissue_w[:,pi]-=transfer
-                    tissue_w[:,si]=transfer
-                    regional_edges[name]=(mask[edge_u]>.15)&(mask[edge_v]>.15)
-                # Explicitly match the four-influence glTF runtime representation.
-                top=np.argpartition(tissue_w,-4,axis=1)[:,-4:]
-                final_w=np.zeros_like(tissue_w)
-                np.put_along_axis(final_w,top,np.take_along_axis(tissue_w,top,axis=1),axis=1)
-                final_w/=np.maximum(final_w.sum(axis=1,keepdims=True),1e-12)
-                assert np.isfinite(final_w).all() and np.allclose(final_w.sum(axis=1),1,atol=1e-5)
-                for i,name in enumerate(all_names):
-                    group=groups[name]
-                    changed=np.flatnonzero(np.abs(final_w[:,i]-(kept[:,i] if i<len(names) else 0))>1e-7)
-                    for j in changed:
-                        if final_w[j,i]>0:
-                            group.add([int(j)],float(final_w[j,i]),"REPLACE")
-                        else:
-                            group.remove([int(j)])
-                report[sex+"-"+style+"-tissue-weights"]={"method":"parent_only_smooth_core","max_influences":4,"regional_edge_counts":{k:int(v.sum()) for k,v in regional_edges.items()}}
+                for name in ("soft_chest.L","soft_chest.R","soft_hip.L","soft_hip.R"):
+                    arm.bones[name].use_deform=False
+                report[sex+"-"+style+"-tissue-weights"]={"method":"primary_smoothed_weights","secondary_enabled":False}
                 # Baked inertial spring preview driven by animated attachment acceleration.
-                physics={"schema":"hrlx.secondary-motion.v1","units":"meters","mode":"baked","driver":"attachment_acceleration","bones":[]}
-                for side in ("L","R"):
+                physics={"schema":"hrlx.secondary-motion.v1","units":"meters","mode":"disabled","driver":"none","enabled":False,"bones":[]}
+                for side in ():
                     for region in ("chest","hip"):
                         physics["bones"].append({"bone":"soft_"+region+"."+side,"frequency_hz":3.0 if region=="chest" else 4.0,"damping_ratio":0.65,"max_offset_m":h*(.006 if sex=="female" else .003)})
                 with open(os.path.join(out,sex+"-"+style+"-physics.json"),"w") as fp: json.dump(physics,fp,indent=2)
@@ -450,6 +411,8 @@ for sex in ("male","female"):
                         for face in faces:
                             fp.write("f "+" ".join(str(lookup[i]) for i in face)+"\n")
                     report[filename]={"vertices":len(ids),"faces":len(faces),"prototype":True,"attachment":"head"}
+                # Editable native source alongside the raw GLB, before wardrobe generation.
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out,sex+"-"+style+"-raw.blend"),copy=True,compress=True)
                 build_wardrobe(body,rig,baked,sex,style,h,out,report)
                 bpy.data.objects.remove(rig,do_unlink=True)
             for b in baked+copies:
