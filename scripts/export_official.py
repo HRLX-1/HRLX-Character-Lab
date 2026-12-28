@@ -159,6 +159,12 @@ for sex in ("male","female"):
                     bone("thigh."+side,pt(.055,.49),pt(.065,.27),"pelvis")
                     bone("shin."+side,pt(.065,.27),pt(.065,.045),"thigh."+side)
                     bone("foot."+side,pt(.065,.045),pt(.065,.025,-.075),"shin."+side)
+                # Secondary deformation bones for soft-tissue motion.
+                for side,sign in (("L",1),("R",-1)):
+                    bone("soft_chest."+side,(sign*.047,-.045,.735),(sign*.047,-.085,.735),"chest")
+                    bone("soft_hip."+side,(sign*.055,.035,.49),(sign*.055,.075,.49),"pelvis")
+                    arm.edit_bones["soft_chest."+side].use_deform=False
+                    arm.edit_bones["soft_hip."+side].use_deform=False
                 bpy.ops.object.mode_set(mode="OBJECT")
                 bpy.ops.object.select_all(action="DESELECT")
                 body.select_set(True)
@@ -175,6 +181,30 @@ for sex in ("male","female"):
                 for b in baked[1:]:
                     b.select_set(True)
                 report[sex+"-"+style+"-rig"]={"bones":len(arm.bones),"fallback_vertices":len(missing),"experimental":True}
+                # Transfer a bounded share of existing skin weights to secondary bones.
+                for name in ("soft_chest.L","soft_chest.R","soft_hip.L","soft_hip.R"):
+                    arm.bones[name].use_deform=True
+                group_names={g.index:g.name for g in body.vertex_groups}
+                for v in body.data.vertices:
+                    x,y,z=v.co/h
+                    side="L" if x>=0 else "R"
+                    for region,parent,cy,cz,wx,wz in (("chest","chest",-.065,.735,.038,.045),("hip","pelvis",.065,.49,.045,.055)):
+                        mask=math.exp(-((abs(x)-.05)/wx)**2-((z-cz)/wz)**2-((y-cy)/.055)**2)
+                        if (region=="chest" and y>=0) or (region=="hip" and y<=0): continue
+                        share=mask*(.48 if sex=="female" else .25)
+                        if share<.015: continue
+                        weights=[(g.group,g.weight) for g in v.groups if g.weight>0]
+                        total=sum(w for _,w in weights)
+                        if total<=0: continue
+                        for idx,w in weights:
+                            body.vertex_groups[idx].add([v.index],w*(1-share),"REPLACE")
+                        groups["soft_"+region+"."+side].add([v.index],total*share,"ADD")
+                # Baked damped oscillator preview; runtime solver is separate.
+                physics={"schema":"hrlx.secondary-motion.v1","units":"meters","bones":[]}
+                for side in ("L","R"):
+                    for region in ("chest","hip"):
+                        physics["bones"].append({"bone":"soft_"+region+"."+side,"frequency_hz":3.0 if region=="chest" else 4.0,"damping_ratio":0.65,"max_offset_m":h*(.006 if sex=="female" else .003)})
+                with open(os.path.join(out,sex+"-"+style+"-physics.json"),"w") as fp: json.dump(physics,fp,indent=2)
                 # In-place diagnostic animation clips, not final locomotion.
                 scene=bpy.context.scene
                 scene.render.fps=30
@@ -187,6 +217,7 @@ for sex in ("male","female"):
                     ("JointTest",60,0.48,0.55,0.8)]:
                     action=bpy.data.actions.new(clip)
                     rig.animation_data.action=action
+                    spring={n["bone"]:[0.0,0.0] for n in physics["bones"]}
                     for frame in range(1,frames+2):
                         phase=2*math.pi*(frame-1)/frames
                         for pb in rig.pose.bones:
@@ -201,6 +232,20 @@ for sex in ("male","female"):
                             rig.pose.bones["forearm."+side].rotation_euler.x=0.35*arm_swing*(1+swing)
                         rig.pose.bones["chest"].rotation_euler.z=0.035*math.sin(phase)
                         rig.pose.bones["spine"].rotation_euler.x=0.015*math.cos(phase)
+                        for spec in physics["bones"]:
+                            name=spec["bone"]
+                            pos,vel=spring[name]
+                            omega=2*math.pi*spec["frequency_hz"]
+                            target=spec["max_offset_m"]*min(1,leg)*math.sin(phase*2)
+                            for sub in range(8):
+                                dt=1/240
+                                vel+=(omega**2*(target-pos)-2*spec["damping_ratio"]*omega*vel)*dt
+                                pos+=vel*dt
+                            pos=max(-spec["max_offset_m"],min(spec["max_offset_m"],pos))
+                            spring[name]=[pos,vel]
+                            pb=rig.pose.bones[name]
+                            pb.location=(0,0,pos)
+                            pb.keyframe_insert(data_path="location",frame=frame,group=name)
                         for pb in rig.pose.bones:
                             pb.keyframe_insert(data_path="rotation_euler",frame=frame,group=pb.name)
                     track=rig.animation_data.nla_tracks.new()
