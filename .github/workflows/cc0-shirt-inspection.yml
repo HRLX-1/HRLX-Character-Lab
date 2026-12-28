@@ -1,0 +1,52 @@
+name: CC0 shirt source inspection
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cc0-shirt-inspection.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Retrieve official pack and inspect selected assets
+        run: |
+          mkdir -p evidence
+          python - <<'PY'
+          import urllib.request, re, html, urllib.parse, zipfile, pathlib, json, hashlib, shutil
+          url='https://static.makehumancommunity.org/assets/assetpacks/shirts01.html'
+          page=urllib.request.urlopen(url,timeout=60).read().decode()
+          pathlib.Path('evidence/source.html').write_text(page)
+          links=[urllib.parse.urljoin(url,html.unescape(x)) for x in re.findall(r'href=["\x27]([^"\x27]+)["\x27]',page) if '.zip' in x.lower()]
+          assert links, 'No archive link on official page'
+          for link in links:
+              try:
+                  urllib.request.urlretrieve(link,'shirts.zip')
+                  assert zipfile.is_zipfile('shirts.zip')
+                  break
+              except Exception as e: print(e)
+          else: raise RuntimeError('No working official archive')
+          names=('elvs_crude_t-shirt_male','namuhekam_male_polo_shirt')
+          report={'status':'HOLD','source':url,'archive':link,'sha256':hashlib.sha256(pathlib.Path('shirts.zip').read_bytes()).hexdigest(),'assets':[]}
+          with zipfile.ZipFile('shirts.zip') as z:
+              for name in names:
+                  files=[p for p in z.namelist() if name in p.lower() and not p.endswith('/')]
+                  assert files,name
+                  target=pathlib.Path('evidence')/name
+                  target.mkdir()
+                  for p in files:
+                      (target/pathlib.PurePosixPath(p).name).write_bytes(z.read(p))
+                  meshes=list(target.glob('*.obj'))
+                  assert meshes,name
+                  for m in meshes:
+                      lines=m.read_text(errors='replace').splitlines()
+                      report['assets'].append({'name':name,'mesh':m.name,'vertices':sum(l.startswith('v ') for l in lines),'faces':sum(l.startswith('f ') for l in lines),'license_headers':[l for l in lines if 'license' in l.lower()]})
+          pathlib.Path('evidence/report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cc0-shirt-source-HOLD
+          path: evidence/
