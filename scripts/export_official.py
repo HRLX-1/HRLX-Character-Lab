@@ -242,8 +242,8 @@ for sex in ("male","female"):
                         for idx,w in weights:
                             body.vertex_groups[idx].add([v.index],w*(1-share),"REPLACE")
                         groups["soft_"+region+"."+side].add([v.index],total*share,"ADD")
-                # Baked damped oscillator preview; runtime solver is separate.
-                physics={"schema":"hrlx.secondary-motion.v1","units":"meters","bones":[]}
+                # Baked inertial spring preview driven by animated attachment acceleration.
+                physics={"schema":"hrlx.secondary-motion.v1","units":"meters","mode":"baked","driver":"attachment_acceleration","bones":[]}
                 for side in ("L","R"):
                     for region in ("chest","hip"):
                         physics["bones"].append({"bone":"soft_"+region+"."+side,"frequency_hz":3.0 if region=="chest" else 4.0,"damping_ratio":0.65,"max_offset_m":h*(.006 if sex=="female" else .003)})
@@ -260,7 +260,7 @@ for sex in ("male","female"):
                     ("JointTest",60,0.48,0.55,0.8)]:
                     action=bpy.data.actions.new(clip)
                     rig.animation_data.action=action
-                    spring={n["bone"]:[0.0,0.0] for n in physics["bones"]}
+                    anchors={n["bone"]:[] for n in physics["bones"]}
                     for frame in range(1,frames+2):
                         phase=2*math.pi*(frame-1)/frames
                         for pb in rig.pose.bones:
@@ -276,21 +276,44 @@ for sex in ("male","female"):
                         rig.pose.bones["chest"].rotation_euler.z=0.035*math.sin(phase)
                         rig.pose.bones["spine"].rotation_euler.x=0.015*math.cos(phase)
                         for spec in physics["bones"]:
-                            name=spec["bone"]
-                            pos,vel=spring[name]
-                            omega=2*math.pi*spec["frequency_hz"]
-                            target=spec["max_offset_m"]*min(1,leg)*math.sin(phase*2)
-                            for sub in range(8):
-                                dt=1/240
-                                vel+=(omega**2*(target-pos)-2*spec["damping_ratio"]*omega*vel)*dt
-                                pos+=vel*dt
-                            pos=max(-spec["max_offset_m"],min(spec["max_offset_m"],pos))
-                            spring[name]=[pos,vel]
-                            pb=rig.pose.bones[name]
-                            pb.location=(0,0,pos)
-                            pb.keyframe_insert(data_path="location",frame=frame,group=name)
+                            rig.pose.bones[spec["bone"]].location=(0,0,0)
+                        bpy.context.view_layer.update()
+                        for spec in physics["bones"]:
+                            pb=rig.pose.bones[spec["bone"]]
+                            anchors[spec["bone"]].append((pb.head.copy(),pb.matrix.to_3x3().copy()))
                         for pb in rig.pose.bones:
                             pb.keyframe_insert(data_path="rotation_euler",frame=frame,group=pb.name)
+                    # Solve in attachment-local coordinates with periodic warmup.
+                    # No arbitrary phase-driven displacement; static anchors stay still.
+                    physics_stats={}
+                    for spec in physics["bones"]:
+                        name=spec["bone"]
+                        samples=anchors[name][:frames]
+                        points=np.array([tuple(p) for p,_ in samples],dtype=np.float64)
+                        accel=(np.roll(points,-1,axis=0)-2*points+np.roll(points,1,axis=0))*scene.render.fps**2
+                        forces=np.array([tuple(-(basis.inverted()@Vector(a))) for a,(_,basis) in zip(accel,samples)])
+                        omega=2*math.pi*spec["frequency_hz"]
+                        damping=spec["damping_ratio"]
+                        pos=np.zeros(3)
+                        vel=np.zeros(3)
+                        dt=1/(scene.render.fps*8)
+                        values=[]
+                        for cycle in range(8):
+                            values=[]
+                            for i in range(frames):
+                                values.append(pos.copy())
+                                for sub in range(8):
+                                    force=forces[i]*(1-sub/8)+forces[(i+1)%frames]*(sub/8)
+                                    vel+=(force-omega**2*pos-2*damping*omega*vel)*dt
+                                    pos+=vel*dt
+                        values=np.array(values)
+                        assert np.isfinite(values).all()
+                        pb=rig.pose.bones[name]
+                        for i,value in enumerate(np.vstack((values,values[0]))):
+                            pb.location=tuple(value)
+                            pb.keyframe_insert(data_path="location",frame=i+1,group=name)
+                        physics_stats[name]={"peak_offset_m":float(np.linalg.norm(values,axis=1).max()),"peak_anchor_acceleration":float(np.linalg.norm(accel,axis=1).max())}
+                    report.setdefault(sex+"-"+style+"-inertial-physics",{})[clip]=physics_stats
                     track=rig.animation_data.nla_tracks.new()
                     track.name=clip
                     track.strips.new(clip,1,action)
