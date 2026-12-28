@@ -48,6 +48,10 @@ def verify(src,out):
    bvh_err.append(np.linalg.norm(p[name]-np.array(fram[name])))
  assert max(bvh_err)<.001,max(bvh_err)
  report={'frames':len(d['times']),'fps':d['fps'],'GLB_FK_max_error_m':max_error,'BVH_FK_max_error_m':float(max(bvh_err)),'max_bone_length_variation_m':float(max(np.ptp(v) for v in lengths.values())),'original_mesh_nodes_skin_buffer_identical':True,'contact_anchor_RMS_m':d['contact_error_m'],'contact_counts':{k:sum(v) for k,v in d['contacts'].items()},'low_confidence_fraction':d['low_confidence_fraction'],'visual_review':'HOLD; numerical correctness is not motion-quality approval'}
+ for key in ('floor_quality','contact_horizontal_error_m','contact_vertical_error_m','contact_error_sample_fps','quality_gate','hybrid_quality','reanchor_quality','source_fps','subframe_factor'):
+  if key in d:report[key]=d[key]
+ if 'capture_quality' in d:report['capture_quality']={k:v for k,v in d['capture_quality'].items() if k not in ('camera_transforms','camera_matches')}
+ if 'floor_quality' in report:assert report['floor_quality']['min_y_after_m']>=-.00001,report['floor_quality']
  (out/'verification.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('source');p.add_argument('out');a=p.parse_args();verify(a.source,a.out)

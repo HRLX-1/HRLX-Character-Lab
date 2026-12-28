@@ -6,6 +6,21 @@ on:
         description: Public HTTPS video download URL; authorized/licensed only (never a private URL or token)
         required: true
         type: string
+      profile:
+        description: Capture profile (advanced v0.2 or original v0.1 baseline)
+        type: choice
+        options:
+          - advanced
+          - baseline
+        default: advanced
+      subframes:
+        description: Bake optional interpolation (baseline requires 1)
+        type: choice
+        options:
+          - '1'
+          - '2'
+          - '4'
+        default: '1'
       authorized_public_reference:
         description: I may process this publicly accessible video and publish its derived motion in public Actions artifacts
         type: boolean
@@ -29,6 +44,8 @@ jobs:
     env:
       VIDEO_URL: ${{ inputs.video_url }}
       TARGET: ${{ inputs.target }}
+      PROFILE: ${{ inputs.profile }}
+      SUBFRAMES: ${{ inputs.subframes }}
       MPLCONFIGDIR: /tmp/hrlx-motion-mpl
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +79,7 @@ jobs:
         working-directory: motion-engine
         run: |
           D="$RUNNER_TEMP/motion"
-          python run.py --video "$D/reference.mp4" --model "$D/pose.task" --rig "$D/target.glb" --out "$D/output"
+          python run.py --video "$D/reference.mp4" --model "$D/pose.task" --rig "$D/target.glb" --out "$D/output" --profile "$PROFILE" --subframes "$SUBFRAMES"
           python verify.py "$D/target.glb" "$D/output"
           python preview.py "$D/reference.mp4" "$D/output/motion.json" "$D/output/compare.html" --no-embed
           rm "$D/output/observations.json"
