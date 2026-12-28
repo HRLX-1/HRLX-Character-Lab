@@ -55,7 +55,8 @@ def panel(poly,y,reverse):
             verts.append((cx+x*h,y,z0+z*h))
         return lookup[key]
     vectors=[Vector((x,z,0)) for x,z in poly]
-    for a,b,c in tessellate_polygon([vectors]):
+    for triangle in tessellate_polygon([vectors]):
+        a,b,c=(vectors[v] if isinstance(v,int) else v for v in triangle)
         ids={}
         for i in range(N+1):
             for j in range(N+1-i):
