@@ -51,4 +51,4 @@ jobs:
       - name: Publish comparison
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "official-bodies-${GITHUB_RUN_ID}" official-bodies.zip official-output/report.json --title "HRLX Game Character Base V1" --notes "Two stylized editable GLB bases, secondary physics disabled; topology and animation diagnostics included."
+        run: gh release create "official-bodies-${GITHUB_RUN_ID}" official-bodies.zip official-output/report.json --title "HRLX Game Character Base V2" --notes "Two realistic editable GLB bases at full detail, no decimation or animation clips; secondary physics disabled."
