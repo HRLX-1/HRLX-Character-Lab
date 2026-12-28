@@ -175,12 +175,55 @@ for sex in ("male","female"):
                 for b in baked[1:]:
                     b.select_set(True)
                 report[sex+"-"+style+"-rig"]={"bones":len(arm.bones),"fallback_vertices":len(missing),"experimental":True}
+                # In-place diagnostic animation clips, not final locomotion.
+                scene=bpy.context.scene
+                scene.render.fps=30
+                rig.animation_data_create()
+                clips=[]
+                for clip,frames,leg,arm_swing,knee in [
+                    ("Idle",60,0.0,0.0,0.0),
+                    ("Walk",30,0.34,0.23,0.55),
+                    ("Run",20,0.65,0.48,0.95),
+                    ("JointTest",60,0.48,0.55,0.8)]:
+                    action=bpy.data.actions.new(clip)
+                    rig.animation_data.action=action
+                    for frame in range(1,frames+2):
+                        phase=2*math.pi*(frame-1)/frames
+                        for pb in rig.pose.bones:
+                            pb.rotation_mode="XYZ"
+                            pb.rotation_euler=(0,0,0)
+                        for side,sign in (("L",1),("R",-1)):
+                            swing=sign*math.sin(phase)
+                            rig.pose.bones["thigh."+side].rotation_euler.x=leg*swing
+                            rig.pose.bones["shin."+side].rotation_euler.x=knee*max(0,-swing)
+                            rig.pose.bones["foot."+side].rotation_euler.x=-0.15*leg*swing
+                            rig.pose.bones["upper_arm."+side].rotation_euler.x=-arm_swing*swing
+                            rig.pose.bones["forearm."+side].rotation_euler.x=0.35*arm_swing*(1+swing)
+                        rig.pose.bones["chest"].rotation_euler.z=0.035*math.sin(phase)
+                        rig.pose.bones["spine"].rotation_euler.x=0.015*math.cos(phase)
+                        for pb in rig.pose.bones:
+                            pb.keyframe_insert(data_path="rotation_euler",frame=frame,group=pb.name)
+                    track=rig.animation_data.nla_tracks.new()
+                    track.name=clip
+                    track.strips.new(clip,1,action)
+                    track.mute=True
+                    clips.append(clip)
+                    rig.animation_data.action=None
+                for track in rig.animation_data.nla_tracks:
+                    track.mute=False
+                for pb in rig.pose.bones:
+                    pb.rotation_euler=(0,0,0)
+                scene.frame_set(1)
+                # Export each NLA track as its own glTF animation.
                 claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
-                bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True)
+                bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS")
                 with open(claypath,"rb") as stream:
                     magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
                     clay=json.loads(stream.read(length))
                 assert clay.get("skins"), "Missing exported skin"
+                names=[a.get("name","") for a in clay.get("animations",[])]
+                assert all(c in names for c in clips), names
+                report[sex+"-"+style+"-animations"]={"clips":names,"fps":30,"diagnostic":True}
                 assert any("COLOR_0" in p["attributes"] for m in clay["meshes"] for p in m["primitives"]), "Missing portable skin colors"
                 report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
                 bpy.data.objects.remove(rig,do_unlink=True)
