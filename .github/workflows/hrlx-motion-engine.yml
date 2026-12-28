@@ -1,8 +1,5 @@
 name: HRLX Motion Engine (public reference only)
 on:
-  push:
-    branches: [main]
-    paths: ['motion-engine/ci-smoke-request.json']
   workflow_dispatch:
     inputs:
       video_url:
@@ -26,12 +23,12 @@ permissions:
   contents: read
 jobs:
   motion:
-    if: ${{ !github.event.repository.private && ((github.event_name == 'workflow_dispatch' && inputs.authorized_public_reference) || (github.event_name == 'push' && github.event.head_commit.message == 'Fix CPU runner dependencies and execute approved motion smoke')) }}
+    if: ${{ !github.event.repository.private && inputs.authorized_public_reference }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      VIDEO_URL: ${{ inputs.video_url || 'https://www.pexels.com/download/video/8893515/' }}
-      TARGET: ${{ inputs.target || 'male-stylized-clay.glb' }}
+      VIDEO_URL: ${{ inputs.video_url }}
+      TARGET: ${{ inputs.target }}
       MPLCONFIGDIR: /tmp/hrlx-motion-mpl
     steps:
       - uses: actions/checkout@v4
