@@ -457,6 +457,84 @@ for sex in ("male","female"):
                 assert any("COLOR_0" in p["attributes"] for m in clay["meshes"] for p in m["primitives"]), "Missing portable skin colors"
                 report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
                 if game:
+                    # Independent garment pattern surfaces; no body geometry in garment exports.
+                    from mathutils.kdtree import KDTree
+                    from mathutils.bvhtree import BVHTree
+                    from wardrobe_export import material, export_selection
+                    tree=KDTree(len(xyz))
+                    for i,p in enumerate(xyz): tree.insert(Vector(p),i)
+                    tree.balance()
+                    surface=BVHTree.FromPolygons([Vector(p) for p in xyz],[tuple(p.vertices) for p in body.data.polygons])
+                    garments=[]
+                    def garment(name,axis,lo,hi,center,region,color,flare=0):
+                        n=64; rows=36; verts=[]; faces=[]
+                        for j in range(rows+1):
+                            t=j/rows; level=lo+(hi-lo)*t
+                            ids=np.where(region & (np.abs(xyz[:,axis]/h-level)<.018))[0]
+                            if len(ids)<8:
+                                candidates=np.where(region)[0]
+                                ids=candidates[np.argsort(np.abs(xyz[candidates,axis]/h-level))[:32]]
+                            other=[k for k in range(3) if k!=axis]
+                            q=xyz[ids][:,other]/h
+                            c=np.array(center) if center is not None else (q.min(0)+q.max(0))/2
+                            radii=np.maximum(np.max(np.abs(q-c),axis=0)*1.18,.025)+.009
+                            radii+=flare*(1-t)
+                            for k in range(n):
+                                ang=2*math.pi*k/n
+                                fold=.004*(math.sin(7*ang+1.5*t)+.45*math.sin(13*ang-3*t))
+                                p=np.zeros(3); p[axis]=level
+                                p[other]=c+(radii+fold)*np.array([math.cos(ang),math.sin(ang)])
+                                v=Vector(p*h)
+                                near,normal,_,dist=surface.find_nearest(v)
+                                if near is not None and (v-near).dot(normal)<h*.004:
+                                    v=near+normal*h*.006
+                                verts.append(tuple(v))
+                        for j in range(rows):
+                            for k in range(n):
+                                a=j*n+k; b=j*n+(k+1)%n
+                                faces.append((a,b,b+n,a+n))
+                        mesh=bpy.data.meshes.new(name); mesh.from_pydata(verts,[],faces); mesh.update()
+                        obj=bpy.data.objects.new(name,mesh); bpy.context.scene.collection.objects.link(obj)
+                        obj.matrix_world=body.matrix_world.copy()
+                        mesh.materials.append(material(name,color,.92,0))
+                        for p in mesh.polygons: p.use_smooth=True
+                        groups={b.name:obj.vertex_groups.new(name=b.name) for b in rig.data.bones}
+                        gn={g.index:g.name for g in body.vertex_groups}
+                        for i,v in enumerate(verts):
+                            weights={}
+                            for _,idx,d in tree.find_n(Vector(v),4):
+                                for g in body.data.vertices[idx].groups:
+                                    key=gn[g.group]
+                                    if key in groups: weights[key]=weights.get(key,0)+g.weight/max(d,h*.001)**2
+                            top=sorted(weights.items(),key=lambda p:-p[1])[:4]; total=sum(w for _,w in top)
+                            assert total>0
+                            for key,w in top: groups[key].add([i],w/total,"REPLACE")
+                        mod=obj.modifiers.new("Shared rig","ARMATURE"); mod.object=rig
+                        obj.parent=rig; obj.matrix_world=body.matrix_world.copy()
+                        garments.append(obj)
+                    X,Y,Z=(xyz/h).T
+                    garment("linen_tunic",2,.48,.79,None,(abs(X)<.13)&(Z>.45)&(Z<.83),(.38,.27,.15),.015)
+                    for side in (-1,1):
+                        garment("sleeve_"+str(side),0,min(side*.105,side*.18),max(side*.105,side*.18),None,(X*side>.085)&(Z>.61)&(Z<.81),(.38,.27,.15))
+                    if sex=="female":
+                        garment("linen_skirt",2,.075,.52,(0,0),(abs(X)<.18)&(Z<.56),(.22,.15,.09),.055)
+                    else:
+                        for side in (-1,1):
+                            garment("trousers_"+str(side),2,.065,.51,None,(X*side>0)&(abs(X)<.14)&(Z<.54),(.20,.15,.10))
+                    garment("leather_belt",2,.545,.565,None,(abs(X)<.13)&(Z>.51)&(Z<.60),(.10,.055,.025))
+                    import zipfile,tempfile
+                    with tempfile.TemporaryDirectory() as tmp:
+                        paths=[]
+                        for obj in garments:
+                            path=os.path.join(tmp,obj.name+".glb")
+                            export_selection(path,[obj],rig); paths.append(path)
+                        preview=os.path.join(tmp,"fitted-preview.glb")
+                        export_selection(preview,list(baked)+garments,rig); paths.append(preview)
+                        archive=os.path.join(out,sex+"-worker-pattern-trial.zip")
+                        with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as zf:
+                            for path in paths: zf.write(path,os.path.basename(path))
+                        report[os.path.basename(archive)]={"bytes":os.path.getsize(archive),"pieces":[o.name for o in garments],"method":"independent sectional patterns with procedural folds and nearest-surface clearance","visual_review":"pending","cloth_simulation":False}
+                    for obj in garments: bpy.data.objects.remove(obj,do_unlink=True)
                     bpy.data.objects.remove(rig,do_unlink=True)
                     for b in baked+copies: bpy.data.objects.remove(b,do_unlink=True)
                     continue
