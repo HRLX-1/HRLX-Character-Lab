@@ -325,6 +325,28 @@ for sex in ("male","female"):
                 report[sex+"-"+style+"-animations"]={"clips":names,"fps":30,"diagnostic":True}
                 assert any("COLOR_0" in p["attributes"] for m in clay["meshes"] for p in m["primitives"]), "Missing portable skin colors"
                 report[os.path.basename(claypath)]={"bytes":os.path.getsize(claypath),"materials":clay.get("materials",[])}
+                # Separate lightweight hair-cap prototypes fitted to the head surface.
+                # Export as OBJ components to preserve the existing 12-GLB comparison contract.
+                headpts=xyz/h
+                scalp=(headpts[:,2]>.91)&((headpts[:,2]>.95)|(headpts[:,1]>-.018))
+                for hairstyle,threshold,lift in (("short",.91,.004),("cropped",.935,.002),("swept",.91,.009)):
+                    selected=scalp & (headpts[:,2]>threshold)
+                    faces=[tuple(poly.vertices) for poly in body.data.polygons if all(selected[i] for i in poly.vertices)]
+                    assert faces, "Empty hair component"
+                    ids=sorted(set(i for face in faces for i in face))
+                    lookup={idx:j+1 for j,idx in enumerate(ids)}
+                    filename=sex+"-"+style+"-hair-"+hairstyle+".obj"
+                    with open(os.path.join(out,filename),"w") as fp:
+                        fp.write("# HRLX fitted scalp prototype; Z up; meters\n")
+                        for i in ids:
+                            p=xyz[i].copy()
+                            d=p-np.array([0,0,.94*h])
+                            p+=d/max(np.linalg.norm(d),1e-8)*h*lift
+                            if hairstyle=="swept": p[0]+=h*.008*max(0,headpts[i,2]-.91)/.09
+                            fp.write("v %.7f %.7f %.7f\n"%tuple(p))
+                        for face in faces:
+                            fp.write("f "+" ".join(str(lookup[i]) for i in face)+"\n")
+                    report[filename]={"vertices":len(ids),"faces":len(faces),"prototype":True,"attachment":"head"}
                 bpy.data.objects.remove(rig,do_unlink=True)
             for b in baked+copies:
                 bpy.data.objects.remove(b,do_unlink=True)
