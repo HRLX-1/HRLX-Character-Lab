@@ -1,0 +1,70 @@
+name: HRLX Motion Engine (public reference only)
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: Public HTTPS video download URL; authorized/licensed only (never a private URL or token)
+        required: true
+        type: string
+      authorized_public_reference:
+        description: I may process this publicly accessible video and publish its derived motion in public Actions artifacts
+        type: boolean
+        default: false
+      target:
+        description: Existing Run 13 rig
+        type: choice
+        options:
+          - female-realistic-clay.glb
+          - male-realistic-clay.glb
+          - female-stylized-clay.glb
+          - male-stylized-clay.glb
+        default: female-stylized-clay.glb
+permissions:
+  contents: read
+jobs:
+  motion:
+    if: ${{ !github.event.repository.private && inputs.authorized_public_reference }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VIDEO_URL: ${{ inputs.video_url }}
+      TARGET: ${{ inputs.target }}
+      MPLCONFIGDIR: ${{ runner.temp }}/mpl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU model runtime and run tests
+        working-directory: motion-engine
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests
+      - name: Download public reference and target (no credentials)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VIDEO_URL" == https://* ]]
+          case "$TARGET" in female-realistic-clay.glb|male-realistic-clay.glb|female-stylized-clay.glb|male-stylized-clay.glb) ;; *) exit 2;; esac
+          mkdir -p "$RUNNER_TEMP/motion"
+          cd "$RUNNER_TEMP/motion"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 180 "$VIDEO_URL" -o reference.mp4
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task -o pose.task
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' https://github.com/HRLX-1/HRLX-Character-Lab/releases/download/official-bodies-52198304540/official-bodies.zip -o bodies.zip
+          unzip -p bodies.zip "$TARGET" > target.glb
+          test -s target.glb
+      - name: Extract and retarget on CPU
+        working-directory: motion-engine
+        run: |
+          D="$RUNNER_TEMP/motion"
+          python run.py --video "$D/reference.mp4" --model "$D/pose.task" --rig "$D/target.glb" --out "$D/output"
+          python verify.py "$D/target.glb" "$D/output"
+          python preview.py "$D/reference.mp4" "$D/output/motion.json" "$D/output/compare.html" --no-embed
+          rm "$D/output/observations.json"
+      - name: Save derived outputs (public artifacts; not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HRLX-Motion-${{ github.run_id }}
+          path: ${{ runner.temp }}/motion/output/
+          retention-days: 1
+          if-no-files-found: error
