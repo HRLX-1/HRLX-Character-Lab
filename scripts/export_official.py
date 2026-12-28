@@ -172,6 +172,29 @@ for sex in ("male","female"):
                 mesh.update()
                 assert max(moved)<0.009
                 report[sex+"-"+style+"-rear-refinement"]={"max_relative_displacement":float(np.max(moved)),"vertices_changed":int(np.count_nonzero(moved>0.0001)),"method":"rear_normal_mask_v1"}
+                if game:
+                    # Compare the simplified surface against the full-detail reference.
+                    from mathutils.bvhtree import BVHTree
+                    reference=body.data.copy()
+                    reference.calc_loop_triangles()
+                    ref_count=len(reference.loop_triangles)
+                    ref_tree=BVHTree.FromPolygons([v.co.copy() for v in reference.vertices],[tuple(t.vertices) for t in reference.loop_triangles],all_triangles=True)
+                    bpy.ops.object.select_all(action="DESELECT")
+                    body.select_set(True)
+                    bpy.context.view_layer.objects.active=body
+                    # First measured candidate, not a final production limit.
+                    target=30000
+                    if ref_count>target:
+                        dec=body.modifiers.new("Measured realistic surface candidate","DECIMATE")
+                        dec.ratio=target/ref_count
+                        bpy.ops.object.modifier_apply(modifier=dec.name)
+                    body.data.calc_loop_triangles()
+                    for poly in body.data.polygons: poly.use_smooth=True
+                    reduced_tree=BVHTree.FromPolygons([v.co.copy() for v in body.data.vertices],[tuple(t.vertices) for t in body.data.loop_triangles],all_triangles=True)
+                    distances=np.array([reduced_tree.find_nearest(v.co)[3] for v in reference.vertices])
+                    reverse=np.array([ref_tree.find_nearest(v.co)[3] for v in body.data.vertices])
+                    report[sex+"-game-topology"]={"reference_triangles":ref_count,"body_triangles":len(body.data.loop_triangles),"body_vertices":len(body.data.vertices),"candidate_target":target,"surface_error_relative_height_p99":float(np.percentile(distances,99)/h),"surface_error_relative_height_max":float(distances.max()/h),"reverse_error_relative_height_max":float(reverse.max()/h)}
+                    bpy.data.meshes.remove(reference)
                 # Experimental humanoid rig, automatic skin weights.
                 # Preserve the original static base/detail exports.
                 bpy.ops.object.select_all(action="DESELECT")
