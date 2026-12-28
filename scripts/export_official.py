@@ -2,6 +2,43 @@ import bpy, os, sys, json, struct, math
 from mathutils import Vector
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from wardrobe_export import build_wardrobe
+def compact_glb_exact(path):
+    # Repack identical buffer-view payloads without changing accessor values.
+    import hashlib
+    with open(path,"rb") as f:
+        original=f.read()
+    magic,version,total,jlen,jkind=struct.unpack_from("<4sIIII",original)
+    assert magic==b"glTF" and version==2 and total==len(original) and jkind==0x4E4F534A
+    doc=json.loads(original[20:20+jlen])
+    blen,bkind=struct.unpack_from("<II",original,20+jlen)
+    assert bkind==0x004E4942 and len(doc["buffers"])==1
+    old=original[28+jlen:28+jlen+blen]
+    new=bytearray()
+    seen={}
+    views=doc["bufferViews"]
+    for v in views:
+        assert v.get("buffer",0)==0 and not v.get("extensions")
+        offset=v.get("byteOffset",0)
+        payload=old[offset:offset+v["byteLength"]]
+        assert len(payload)==v["byteLength"]
+        key=(len(payload),hashlib.sha256(payload).digest())
+        dest=seen.get(key)
+        if dest is None or new[dest:dest+len(payload)]!=payload:
+            new.extend(b"\0"*((-len(new))%4))
+            dest=len(new)
+            new.extend(payload)
+            seen[key]=dest
+        v["byteOffset"]=dest
+        assert new[dest:dest+len(payload)]==payload
+    doc["buffers"][0]["byteLength"]=len(new)
+    new.extend(b"\0"*((-len(new))%4))
+    js=json.dumps(doc,separators=(",",":"),ensure_ascii=True).encode()
+    js+=b" "*((-len(js))%4)
+    result=struct.pack("<4sIIII",b"glTF",2,28+len(js)+len(new),len(js),0x4E4F534A)+js+struct.pack("<II",len(new),0x004E4942)+new
+    if len(result)<len(original):
+        with open(path,"wb") as f: f.write(result)
+    return {"before_bytes":len(original),"after_bytes":os.path.getsize(path),"all_buffer_views_byte_identical":True,"geometry_changed":False}
+
 src=sys.argv[sys.argv.index("--")+1]
 bpy.ops.wm.open_mainfile(filepath=src)
 out=os.path.abspath("official-output")
@@ -384,6 +421,7 @@ for sex in ("male","female"):
                 report[sex+"-"+style+"-morphs"]=variants
                 claypath=os.path.join(out,sex+"-game-base.glb" if game else sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS",export_animations=not game)
+                if game: report[sex+"-lossless-compaction"]=compact_glb_exact(claypath)
                 with open(claypath,"rb") as stream:
                     magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
                     clay=json.loads(stream.read(length))
