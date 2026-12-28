@@ -287,12 +287,39 @@ for sex in ("male","female"):
                     track.mute=False
                 scene.frame_set(1)
                 report[sex+"-"+style+"-deformation-checks"]=checks
+                # Shared-topology body and facial morph prototypes.
+                # Keep all defaults at zero, so the reference body remains unchanged.
+                basis=body.shape_key_add(name="Basis",from_mix=False)
+                count=len(body.data.vertices)
+                raw=np.empty(count*3,dtype=np.float32)
+                body.data.vertices.foreach_get("co",raw)
+                xyz=raw.reshape(-1,3)
+                x,y,z=(xyz/h).T
+                torso=np.exp(-((z-.65)/.16)**2)
+                limbs=np.exp(-((z-.30)/.18)**2)
+                face=np.exp(-((z-.91)/.045)**2)*np.clip(-y/.055,0,1)
+                jaw=np.exp(-((z-.875)/.025)**2)*np.clip(-y/.055,0,1)
+                variants={}
+                for label,dx,dy,dz in [
+                    ("Body_Slim",-x*(.13*torso+.07*limbs),-y*.12*torso,z*0),
+                    ("Body_Broad",x*(.15*torso+.06*limbs),y*.09*torso,z*0),
+                    ("Body_Full",x*.16*torso,y*.19*torso,z*0),
+                    ("Face_Width",x*.12*face,y*0,z*0),
+                    ("Jaw_Width",x*.16*jaw,y*0,z*0)]:
+                    key=body.shape_key_add(name=label,from_mix=False)
+                    coords=xyz+h*np.column_stack((dx,dy,dz))
+                    assert np.isfinite(coords).all()
+                    key.data.foreach_set("co",np.ascontiguousarray(coords,dtype=np.float32).ravel())
+                    key.value=0
+                    variants[label]=float(np.max(np.linalg.norm(coords-xyz,axis=1)))
+                report[sex+"-"+style+"-morphs"]=variants
                 claypath=os.path.join(out,sex+"-"+style+"-clay.glb")
                 bpy.ops.export_scene.gltf(filepath=claypath,export_format="GLB",use_selection=True,export_animation_mode="NLA_TRACKS")
                 with open(claypath,"rb") as stream:
                     magic,version,total,length,kind=struct.unpack("<4sIIII",stream.read(20))
                     clay=json.loads(stream.read(length))
                 assert clay.get("skins"), "Missing exported skin"
+                assert any(len(p.get("targets",[]))>=5 for m in clay["meshes"] for p in m["primitives"]), "Missing morph targets"
                 names=[a.get("name","") for a in clay.get("animations",[])]
                 assert all(c in names for c in clips), names
                 report[sex+"-"+style+"-animations"]={"clips":names,"fps":30,"diagnostic":True}
