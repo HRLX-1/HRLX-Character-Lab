@@ -30,7 +30,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52435803795 -n v8-7-spine-HOLD -D input
+      - name: Install headless Mesa rendering libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0
+          ldconfig -p | grep libEGL
       - name: Render synchronized reference comparisons
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          EGL_PLATFORM: surfaceless
         run: |
           mkdir -p output
           /tmp/blender-4.5.3-linux-x64/blender -b -t 2 --python-exit-code 1 --python scripts/spine_visual_audit.py -- "$PWD/output" "$PWD/input/V8_7_Male_SideBySide.glb" "$PWD/input/V8_7_Female_SideBySide.glb"
