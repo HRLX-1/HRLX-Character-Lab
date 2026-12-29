@@ -23,7 +23,7 @@ jobs:
         run: |
           gh run download 52435803795 -n v8-7-spine-HOLD -D input
           gh run download 52402633478 -n cc0-motion-source-HOLD -D motion
-      - name: Audit skeleton without skin
+      - name: Audit skeleton without skin (corrected indexing)
         run: |
           mkdir -p output
           for sex in Male Female; do
