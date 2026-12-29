@@ -20,16 +20,18 @@ for path,label in [(target,'V6_reweighted'),(target,'V6_subdivided')]:
                 for key in o.data.shape_keys.key_blocks:key.value=0.0
                 o.shape_key_clear()
             o.vertex_groups.clear()
-            if label=='V6_subdivided':
-                bpy.context.view_layer.objects.active=o
-                sub=o.modifiers.new('Diagnostic subdivision','SUBSURF')
-                sub.subdivision_type='SIMPLE';sub.levels=1
-                bpy.ops.object.modifier_apply(modifier=sub.name)
             bpy.ops.object.select_all(action='DESELECT')
             o.select_set(True);rig.select_set(True);bpy.context.view_layer.objects.active=rig
             bpy.ops.object.parent_set(type='ARMATURE_AUTO')
             missing=[v.index for v in o.data.vertices if not any(g.weight>1e-7 for g in v.groups)]
             assert not missing, ('Unweighted vertices',len(missing))
+            if label=='V6_subdivided':
+                bpy.context.view_layer.objects.active=o
+                sub=o.modifiers.new('Diagnostic subdivision','SUBSURF')
+                sub.subdivision_type='SIMPLE';sub.levels=1
+                o.modifiers.move(len(o.modifiers)-1,0)
+                bpy.ops.object.modifier_apply(modifier=sub.name)
+                assert all(any(g.weight>1e-7 for g in v.groups) for v in o.data.vertices)
     rig.animation_data_clear()
     rig.data.pose_position='POSE'
     for b in rig.pose.bones:b.matrix_basis.identity()
