@@ -1,0 +1,39 @@
+name: V8 Anatomy HOLD
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/v8_anatomy.py
+      - .github/workflows/v8-anatomy.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/blender-4.5.3-linux-x64
+          key: cc0-fit-blender-4.5.3
+      - name: Prepare Blender
+        run: |
+          if [ ! -x /tmp/blender-4.5.3-linux-x64/blender ]; then
+            curl -fsSL https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz | tar -xJ -C /tmp
+          fi
+      - name: Fetch pinned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52402633478 -n cc0-motion-source-HOLD -D input-motion
+          gh run download 52416380467 -n v7-preserved-HOLD -D input-body
+      - name: Build
+        run: |
+          /tmp/blender-4.5.3-linux-x64/blender -b -t 2 --python-exit-code 1 --python scripts/v8_anatomy.py -- input-body/V7_Preserved_JointPreview.glb input-motion/ual1.glb output
+          rm output/preview_points.npz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v8-anatomy-HOLD
+          path: output/
+          if-no-files-found: error
