@@ -28,8 +28,13 @@ src=next(o for o in bpy.context.scene.objects if o.type=='ARMATURE')
 src_objs=set(bpy.context.scene.objects)-set(keep)
 ref=max((o for o in src_objs if o.type=='MESH'),key=lambda o:len(o.data.vertices))
 fps=bpy.context.scene.render.fps/bpy.context.scene.render.fps_base
-actions=[a for a in bpy.data.actions if a.name.startswith(('Idle_Loop_','Walk_Loop_','Jog_Fwd_Loop_'))]
-assert len(actions)==3
+wanted=('Idle_Loop','Walk_Loop','Jog_Fwd_Loop')
+actions={}
+for name in wanted:
+ matches=[a for a in bpy.data.actions if a.name==name or a.name.startswith(name+'_') or a.name.startswith(name+'.')]
+ assert len(matches)==1, (name,[a.name for a in bpy.data.actions])
+ actions[name]=matches[0]
+print('Selected clips',[(n,a.name) for n,a in actions.items()],flush=True)
 src.animation_data_create()
 for t in src.animation_data.nla_tracks:t.mute=True
 # Measured landmarks from V7 front/side mesh cross-sections, in meters.
@@ -107,9 +112,11 @@ def stats(p):
  return [float(np.percentile(r,99)),float(r.max()),int((r>2).sum())]
 report={'status':'HOLD','source_bones':len(src.data.bones),'target_bones':len(rig.data.bones),'target_vertices':len(body.data.vertices),'morph_blocks':shape_count,'rest_max_error_m':float(np.max(abs(rest-original))),'finger_motion':False,'clips':{},'landmarks':{n:list(p) for n,p in pts.items()}}
 previews=[]
-for act in actions:
+for name,act in actions.items():
  src.animation_data.action=act
- new=bpy.data.actions.new('V8_'+act.name.replace('_Armature',''));rig.animation_data.action=new
+ if hasattr(act,'slots') and len(act.slots):
+  src.animation_data.action_slot=act.slots[0]
+ new=bpy.data.actions.new('V8_'+name);rig.animation_data.action=new
  start,end=act.frame_range;frames=math.ceil(end-start)
  rows=[];previous={}
  for f in range(frames+1):
@@ -142,7 +149,7 @@ for act in actions:
  report['clips'][new.name]={'frames':frames+1,'p99_max':max(r[0] for r in rows),'worst_edge':max(r[1] for r in rows),'edges_over_2x_max':max(r[2] for r in rows)}
 for o in src_objs:
  if o.name in bpy.data.objects:bpy.data.objects.remove(o,do_unlink=True)
-for a in actions:bpy.data.actions.remove(a)
+for a in actions.values():bpy.data.actions.remove(a)
 for t in rig.animation_data.nla_tracks:t.mute=False
 bpy.context.scene.frame_set(0)
 bpy.ops.object.select_all(action='DESELECT')
