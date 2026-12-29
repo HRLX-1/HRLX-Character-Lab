@@ -1,0 +1,51 @@
+name: V8.4 Skin HOLD
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/skin_metrics.py
+      - scripts/skin_opt.py
+      - scripts/export84.py
+      - .github/workflows/v8-4-skin.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare offline processing tools
+        run: python -m pip install numpy==2.2.6 scipy==1.15.3
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/blender-4.5.3-linux-x64
+          key: cc0-fit-blender-4.5.3
+      - name: Prepare Blender
+        run: |
+          if [ ! -x /tmp/blender-4.5.3-linux-x64/blender ]; then
+            curl -fsSL https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz | tar -xJ -C /tmp
+          fi
+      - name: Fetch pinned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52402633478 -n cc0-motion-source-HOLD -D input-motion
+          gh run download 52428012726 -n v8-3-sync-HOLD -D input-body
+      - name: Optimize and validate skin only
+        run: |
+          python scripts/skin_opt.py input-body/V8_3_Synchronized.glb
+          python scripts/export84.py input-body/V8_3_Synchronized.glb optimized_weights.npy output
+          python scripts/combine83.py input-motion/ual1.glb output/V8_4_SkinPreview.glb output/V8_4_SideBySide.glb
+          /tmp/blender-4.5.3-linux-x64/blender -b -t 2 --python-exit-code 1 --python scripts/verify83.py -- output/V8_4_SkinPreview.glb output/V8_4_SideBySide.glb
+          rm output/skin_preview.npz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v8-4-skin-HOLD
+          path: output/
+          if-no-files-found: error
