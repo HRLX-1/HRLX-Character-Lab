@@ -5,7 +5,7 @@ from scipy.spatial.transform import Rotation as R
 src=GLB(sys.argv[1]);g=GLB(sys.argv[2]);out=pathlib.Path(sys.argv[3])
 names=['pelvis','spine_01','spine_02','spine_03','neck_01','Head','clavicle_l','clavicle_r','upperarm_l','upperarm_r']
 def measure(o,world):
- q=world[:,[o.names[n] for n in names],:3,3];h=np.linalg.norm(q[:,5]-q[:,0],axis=1)
+ q=world[:,[o.names[n] for n in names],:3][:,:,:,3];h=np.linalg.norm(q[:,5]-q[:,0],axis=1)
  seg=q[:,1:6]-q[:,:5];pitch=np.degrees(np.arctan2(seg[:,:,2],seg[:,:,1]))
  return {'segment_pitch_deg':pitch.tolist(),'head_forward_relative_to_pelvis':((q[:,5,2]-q[:,0,2])/h).tolist(),'shoulder_forward_relative_to_neck':(((q[:,8,2]+q[:,9,2])/2-q[:,4,2])/h).tolist(),'normalized_joint_positions':((q-q[:,0:1])/h[:,None,None]).tolist()}
 result={'rest':{k:measure(o,o.world(o.rest)[None]) for k,o in [('source',src),('target',g)]}}
