@@ -1,0 +1,60 @@
+name: V8.5 head calibration and female rig HOLD
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/v8-5-head-female.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare offline processing tools
+        run: python -m pip install numpy==2.2.6 scipy==1.15.3
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/blender-4.5.3-linux-x64
+          key: cc0-fit-blender-4.5.3
+      - name: Prepare Blender
+        run: |
+          if [ ! -x /tmp/blender-4.5.3-linux-x64/blender ]; then
+            curl -fsSL https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz | tar -xJ -C /tmp
+          fi
+      - name: Fetch pinned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52402633478 -n cc0-motion-source-HOLD -D input-motion
+          gh run download 52429977782 -n v8-4-skin-HOLD -D input-male
+          gh run download 52432047338 -n approved-v6-original-bases -D input-original
+          find input-original -type f
+      - name: Female anatomical rig, motion and validation
+        run: |
+          set -eux
+          B=/tmp/blender-4.5.3-linux-x64/blender
+          F=$(find input-original -name female-game-balanced.glb -print -quit)
+          test -f "$F"
+          "$B" -b -t 2 --python-exit-code 1 --python scripts/v8_5_female_anatomy.py -- "$PWD/$F" "$PWD/input-motion/ual1.glb" "$PWD/female-a"
+          "$B" -b -t 2 --python-exit-code 1 --python scripts/v8_5_female_hands.py -- "$PWD/female-a/V8_AnatomicalPreview.glb" "$PWD/input-motion/ual1.glb" "$PWD/female-b"
+          python scripts/v8_3_sync.py input-motion/ual1.glb female-b/V8_2_HandsPreview.glb female-c
+          mkdir -p output
+          python scripts/v8_5_head.py input-motion/ual1.glb input-male/V8_4_SkinPreview.glb output/V8_5_Male.glb
+          python scripts/v8_5_head.py input-motion/ual1.glb female-c/V8_3_Synchronized.glb output/V8_5_Female.glb
+          python scripts/combine83.py input-motion/ual1.glb output/V8_5_Male.glb output/V8_5_Male_SideBySide.glb
+          python scripts/combine83.py input-motion/ual1.glb output/V8_5_Female.glb output/V8_5_Female_SideBySide.glb
+          cp female-a/report.json output/Female_Anatomy.json
+          cp female-b/report.json output/Female_Hands.json
+          cp female-c/motion_report.json output/Female_Motion.json
+          "$B" -b -t 2 --python-exit-code 1 --python scripts/verify83.py -- output/*.glb
+          printf '%s\n' 'HOLD: technical preview only. Each sex has 65 bones and the same three synchronized reference clips. Female is the original V6 body with independently fitted rig and initial skin weights. Male retains V8.4 weights. Head pitch calibration is a geometric proxy, not a visual approval. Clothing and the remaining reference clips are deferred.' > output/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v8-5-male-female-HOLD
+          path: output/
+          if-no-files-found: error
