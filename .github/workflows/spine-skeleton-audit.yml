@@ -1,0 +1,36 @@
+name: Spine skeleton audit
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/spine-skeleton-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare offline processing tools
+        run: python -m pip install numpy==2.2.6 scipy==1.15.3
+      - name: Fetch pinned inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52435803795 -n v8-7-spine-HOLD -D input
+          gh run download 52402633478 -n cc0-motion-source-HOLD -D motion
+      - name: Audit skeleton without skin
+        run: |
+          mkdir -p output
+          for sex in Male Female; do
+            python scripts/spine_skeleton_audit.py motion/ual1.glb input/V8_7_${sex}.glb output/${sex}.json
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spine-skeleton-audit
+          path: output/
+          if-no-files-found: error
