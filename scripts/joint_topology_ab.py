@@ -16,6 +16,9 @@ for path,label in [(target,'V6_reweighted'),(target,'V6_subdivided')]:
             o.parent=None;o.matrix_world=world
             for m in list(o.modifiers):
                 if m.type=='ARMATURE':o.modifiers.remove(m)
+            if o.data.shape_keys:
+                for key in o.data.shape_keys.key_blocks:key.value=0.0
+                o.shape_key_clear()
             o.vertex_groups.clear()
             if label=='V6_subdivided':
                 bpy.context.view_layer.objects.active=o
