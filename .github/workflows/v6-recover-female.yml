@@ -1,0 +1,26 @@
+name: Recover V6 approved bases
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/v6-recover-female.yml
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve pinned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download official-bodies-52381046234 --pattern '*.zip' --dir /tmp/v6
+          mkdir -p original
+          for f in /tmp/v6/*.zip; do unzip -o "$f" -d original; done
+          find original -type f -print
+      - uses: actions/upload-artifact@v4
+        with:
+          name: approved-v6-original-bases
+          path: original/
+          if-no-files-found: error
